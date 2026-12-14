@@ -1,17 +1,101 @@
-### TimeSplitters: Future Perfect for Nintendo Switch
+### TimeSplitters: Future Perfect for Nintendo Switch and Switch 2
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Platform: Nintendo Switch](https://img.shields.io/badge/platform-Nintendo%20Switch-red) ![No game data](https://img.shields.io/badge/game%20data-not%20included-lightgrey)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Platform: Nintendo Switch](https://img.shields.io/badge/platform-Nintendo%20Switch-red) ![Platform: Nintendo Switch 2](https://img.shields.io/badge/platform-Nintendo%20Switch%202-red) ![No game data](https://img.shields.io/badge/game%20data-not%20included-lightgrey)
 
 An unofficial port of the original Xbox game **TimeSplitters: Future Perfect** (Free Radical
 Design, 2005) to a hacked Nintendo Switch. It is not an emulator: a script lifts the game's x86
 code to C and builds it as a native Switch program. The Xbox GPU commands go to Vulkan (NVK).
 
+This fork adds a native **Nintendo Switch 2** build (libounce, OunceVK, kaiHEN): see
+[Nintendo Switch 2](#nintendo-switch-2) below. It is based on
+[Zumoly/tsfp-xbox-nx](https://github.com/Zumoly/tsfp-xbox-nx), the Switch 1 port.
+
 > **This repository has no game code and no game data.** You build the program from your
 > **own** copy of the game. No ready-made build is published yet.
 
+## Nintendo Switch 2
+
+A build of its own for the Switch 2, started through
+[kaiHEN](https://github.com/ouncebrew/kaihen): [libounce](https://github.com/ouncebrew/libounce)
+instead of libnx, [OunceVK](https://github.com/ouncebrew/ouncevk) (NVK for the Switch 2 GPU) for
+Vulkan, and kaiHEN's RO service for the guest memory. The full log of the bring-up, every fix
+and what to look for in a log is in [docs/switch2.md](docs/switch2.md).
+
+### Status (December 2026, Switch 2 handheld)
+
+| What | State |
+|---|---|
+| Boot, menus, arcade | works |
+| Frame rate | up to 60 fps; drops in busy scenes come from the GPU at native 1080p (dynamic resolution helps) |
+| CPU | all six application cores used (the game thread no longer shares the renderer's core) |
+| Display | 1920x1080 handheld; the screen runs at 120 Hz with VRR |
+| Sound, movies | work; music in an arcade practice round was reported missing (being checked) |
+| Docked (1440p / 4K output) | built in, not tested yet |
+| 120 fps | not possible: the game counts vblanks as game time, a faster vblank only speeds it up |
+
+### What you need (Switch 2)
+
+- A Switch 2 that runs homebrew through kaiHEN, and about 5 GB free on the microSD card.
+- Your **own** Europe disc, as for the Switch 1 build (see [What you need](#what-you-need)).
+- A Linux PC or Windows with WSL2 (the Docker build below is Switch 1 only), with:
+  - [devkitPro pacman](https://devkitpro.org/wiki/devkitPro_pacman) and the packages
+    `devkitA64`, `switch-cmake`, `switch-tools`, `switch-sdl2`, `general-tools`
+    (`sudo dkp-pacman -S devkitA64 switch-cmake switch-tools switch-sdl2 general-tools`);
+  - the ouncebrew packages `libounce`, `ouncevk` and `libkaihen` (the ounce-devkit), from the
+    `[ounce]` repository. Add it to `/opt/devkitpro/pacman/etc/pacman.conf`:
+
+    ```ini
+    [ounce]
+    Server = https://pkg.ouncebrew.org
+    ```
+
+    then `sudo dkp-pacman -Sy libounce ouncevk libkaihen`. The build checks for
+    `$DEVKITPRO/libounce/cmake/Switch2.cmake` and `$DEVKITPRO/portlibs/switch2/lib/libvulkan.a`;
+  - `cmake`, `ninja`, `git`, and Python 3 with `capstone` and `Pillow`
+    (`pip install capstone pillow`).
+
+### How to build (Switch 2)
+
+```bash
+export DEVKITPRO=/opt/devkitpro
+
+# once: glslang for the Switch (the renderer compiles its shaders at run time)
+bash tools/build_glslang_switch.sh            # -> out/work/glslang-switch
+
+# lift the game's x86 code to C (from your own default.xbe; same for both consoles)
+CLX_XBE=/path/to/tsfp-disc/default.xbe bash tools/regen.sh
+
+# the NRO; it also copies the disc to the staging folder (STAGE_GAME=0: NRO only)
+SWITCH2=1 NFSU2_GAME_SRC=/path/to/tsfp-disc bash switch/build.sh
+```
+
+The scripts are checked in without the executable bit, hence `bash ...`. The warning
+`no FFmpeg ... lifted VP6 decoder` can be ignored: this game's movies are XMV, which the game
+decodes itself.
+
+Copy `switch_sd/switch/tsfpx/` (`tsfpx-switch2.nro`, `clx_env.txt`, `clx_options.txt`,
+`game/`) to `sdmc:/switch/tsfpx/`, and start the NRO through kaiHEN with **title takeover**
+(hold R on a game). It shows in the homebrew menu as *TimeSplitters: Future Perfect*.
+
+### Switch 2 options (port menu, **−** and **+** together)
+
+| Option | Values | Notes |
+|---|---|---|
+| Scale handheld / TV mode | 150-300% / 200-450% | 225% handheld = native 1920x1080 at 16:9 |
+| Output handheld / TV mode | 720p, 1080p / 1080p, 1440p, 4K | the window and swapchain size |
+| Dynamic resolution | off, on | the render scale follows the GPU, down to two thirds of the set scale, only while frames are late |
+| Refresh rate | 60 Hz, 120 Hz + VRR | 120: a late frame shows at the next 8.3 ms refresh instead of waiting 16.7 ms |
+
+The menus follow the language setting (German included). The FPS counter has two more lines:
+render and output size, and the screen's refresh rate (`120HZ`, green while VRR is active).
+
+Logs on the card: `sdmc:/switch/tsfpx/clx_log_vk.txt` (and `clx_log_vk.prev.txt`, the run
+before). If a start ends before the log opens, `sdmc:/tsfpx_boot.txt` shows the last start-up
+step reached.
+
 ## Status (December 2026, work in progress)
 
-Tested on a real Switch (handheld):
+Tested on a real Switch 1 (handheld):
 
 | What | State |
 |---|---|
@@ -29,6 +113,8 @@ Tested on a real Switch (handheld):
 
 ## What you need
 
+For the Switch 1 build (Switch 2: [above](#what-you-need-switch-2)):
+
 - Your **own** copy of the game for the original Xbox: the **Europe** disc
   (En, Fr, De, Es, It). Its `default.xbe` must have this SHA-1:
   `c8d2cd76b5abbc17202ab963c4dc1ce28aed1fca`. The build script stops on any other file.
@@ -37,6 +123,8 @@ Tested on a real Switch (handheld):
   about 5 GB free on the microSD card.
 
 ## How to build
+
+Switch 1 build (Switch 2: [above](#how-to-build-switch-2)):
 
 1. Unpack your disc image to a folder, for example with
    [extract-xiso](https://github.com/XboxDev/extract-xiso), and check the SHA-1 of

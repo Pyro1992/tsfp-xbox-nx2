@@ -283,3 +283,10 @@ hardware.
       decoupled from the vblank (or interpolated frames), a project of its
       own. All of it was taken out again; `fps=120` in a card's
       `clx_options.txt` (from that test build) now reads as 60.
+16. **README.** A "Nintendo Switch 2" section: status (handheld), the
+    packages (devkitPro: `devkitA64 switch-cmake switch-tools switch-sdl2
+    general-tools`; the `[ounce]` repository at `https://pkg.ouncebrew.org`:
+    `libounce ouncevk libkaihen`; host: cmake, ninja, git, Python 3 with
+    capstone and Pillow), the three build commands, start through kaiHEN,
+    the Switch 2 menu options and where the logs are. The Docker build stays
+    Switch 1 only. The Switch 1 sections are kept and marked as such.
