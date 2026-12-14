@@ -5,12 +5,13 @@
 #   tools/build_glslang_switch.sh
 #
 # Environment: DEVKITPRO (default /opt/devkitpro), GLSLANG_DIR (default
-# /opt/glslang-switch), WORK (default /tmp/clx-deps).
+# out/work/glslang-switch, where switch/build.sh looks), WORK (default
+# /tmp/clx-deps).
 set -euo pipefail
 
 TAG=15.4.0
 : "${DEVKITPRO:=/opt/devkitpro}"
-: "${GLSLANG_DIR:=/opt/glslang-switch}"
+: "${GLSLANG_DIR:=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/out/work/glslang-switch}"
 : "${WORK:=/tmp/clx-deps}"
 export DEVKITPRO
 SRC="$WORK/glslang-src"

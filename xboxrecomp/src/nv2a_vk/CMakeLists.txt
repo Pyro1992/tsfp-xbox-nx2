@@ -24,6 +24,10 @@ if(NINTENDO_SWITCH2)
         message(FATAL_ERROR "no OunceVK in '${NVK_SDK}' (install ounce-devkit: libounce, ouncevk, libkaihen)")
     endif()
     target_include_directories(xbox_nv2a_vk PUBLIC "${NVK_SDK}/include")
+    # switch-sdl2 (only the audio output here) still references EGL from its
+    # video driver: the same failing stubs as on Switch 1. OunceVK's own EGL
+    # (libEGL.a -> libouncevk-gl) would be a second Mesa next to OunceVK.
+    target_sources(xbox_nv2a_vk PRIVATE switch_egl_stubs.c)
     target_link_libraries(xbox_nv2a_vk PUBLIC "${NVK_SDK}/lib/libvulkan.a" nx stdc++ m)
 elseif(NINTENDO_SWITCH)
     set(NVK_SDK "" CACHE PATH "mesa-switch install prefix (holds lib/libvulkan.a, include/vulkan)")

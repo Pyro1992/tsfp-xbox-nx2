@@ -71,3 +71,29 @@ kaiHEN with R held on a game (title takeover).
   if a profile shows driver overhead as the limit.
 - MSAA: the NV2A surfaces are single-sampled render targets that the title
   reads back; supersampling through the render scale is the safe route.
+
+## Build log: fixes made while building (2026-12-14)
+
+1. **`tools/build_glslang_switch.sh` installed to `/opt/glslang-switch`**, which
+   is not writable without root (`file cannot create directory:
+   /opt/glslang-switch/lib`), while `switch/build.sh` looks in
+   `out/work/glslang-switch`. The script's default `GLSLANG_DIR` is now
+   `<repo>/out/work/glslang-switch`; an explicit `GLSLANG_DIR` still wins.
+2. The shell scripts are checked in as 0644 (not executable), so
+   `tools/foo.sh` gives "Permission denied": run them as `bash tools/foo.sh`
+   (or `chmod +x` them locally). No repo change.
+3. **Link error: 21 undefined `egl*` symbols** (`eglGetDisplay`,
+   `eglInitialize`, `eglGetError`, ...) from switch-sdl2's `SDL_egl.o`
+   (`/opt/devkitpro/portlibs/switch/lib/libSDL2.a`). The Switch 1 Vulkan build
+   resolves them with `xboxrecomp/src/nv2a_vk/switch_egl_stubs.c` (SDL is only
+   the audio output, its video driver never starts); the Switch 2 branch of
+   `xboxrecomp/src/nv2a_vk/CMakeLists.txt` had dropped that file together with
+   `switch_elf_stubs.c`. It now builds `switch_egl_stubs.c` too. Not linked
+   instead: ounce-devkit's `libEGL.a` (`INPUT(-louncevk-gl)`, 44 MB), a second
+   Mesa next to OunceVK. `switch_elf_stubs.c` stays out: OunceVK needs no
+   libelf.
+
+Result: `SWITCH2=1 NFSU2_GAME_SRC=/home/kevin/TSFP switch/build.sh` links and
+stages `switch_sd/switch/tsfpx/tsfpx-switch2.nro` (45,775,752 bytes) with
+`clx_options.txt` from `switch/clx_options_switch2.txt`. Still untested on
+hardware.
