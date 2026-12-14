@@ -290,3 +290,24 @@ hardware.
     capstone and Pillow), the three build commands, start through kaiHEN,
     the Switch 2 menu options and where the logs are. The Docker build stays
     Switch 1 only. The Switch 1 sections are kept and marked as such.
+17. **Dock/undock did not switch on Switch 2.** `mode_apply` (render
+    scale, and on Switch 2 the output height) runs from the clock keeper
+    thread (`clk_keeper`: every second, and at once on the applet's
+    operation-mode hook). The patch's Switch 2 branch of `clk_apply`
+    returned before `clk_start_keeper()`, so the thread never started: the
+    build took the mode it started in, and changed only when the scale or
+    output was changed in the menu. `clk_apply` now starts the keeper on
+    Switch 2 too (it sets no clocks there: none are chosen). Expected on a
+    dock: `[mode] output 2160p`, `[mode] docked: render scale 300%`,
+    `[VK] output now 3840x2160` (or a refusal line, see "First hardware
+    test"). Untested on hardware.
+18. **TV-mode test (Switch 2, docked, 4K output).** Gameplay at a steady
+    60 fps with dynamic resolution (about 23xx x 1xxx). The display reported
+    `60 Hz, VRR off`, matching the console's own video settings on a 120 Hz
+    TV: docked the console outputs 60 Hz, so REFRESH RATE 120 has no effect
+    there. The intro movies stuttered (18 fps, `rec 91 ms` per frame):
+    `ovl_composite` converted the PVIDEO overlay (YUV) on the CPU at the
+    surface size, ~2 million pixels a frame at 300%. It now converts at the
+    overlay's own size in Xbox pixels (at most 640x480) into a small image
+    and scales that onto the surface with `vkCmdBlitImage` (linear), so the
+    CPU work no longer grows with the render scale. Untested on hardware.

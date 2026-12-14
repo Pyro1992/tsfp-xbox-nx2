@@ -1310,6 +1310,11 @@ static void clk_apply(void)
     if (getenv("NFSU2_CPU_MHZ") || getenv("NFSU2_GPU_MHZ") || getenv("NFSU2_MEM_MHZ")
             || getenv("CLX_DOCK_BOOST"))
         printf("[clock] Switch 2: clock settings in clx_env.txt are ignored\n");
+    /* The keeper thread sets no clocks here (none chosen), but it is what
+     * follows dock/undock: render scale and output size (mode_apply). The
+     * early return skipped it, so the Switch 2 build only took the mode it
+     * started in. */
+    clk_start_keeper();
     return;
 #endif
     for (i = 0; i < 3; i++) {

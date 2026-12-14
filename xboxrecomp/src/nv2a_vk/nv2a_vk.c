@@ -5895,8 +5895,16 @@ static void ovl_composite(VkSurf *s)
 {
     static uint8_t *px;
     static size_t cap;
-    static uint32_t last_src, last_vb, last_w, last_h;
+    static uint32_t last_src, last_vb;
     static int have, said;
+    /* The frame is converted at the overlay's own size (Xbox pixels, at most
+     * 640x480) into this image and scaled to the surface by the GPU. Done on
+     * the CPU at the surface size it cost ~90 ms a movie frame at 300% (TV
+     * mode, Switch 2: movies at 18 fps). */
+    static VkImage oimg;
+    static VkImageView oview;
+    static VkDeviceMemory omem;
+    static uint32_t oimg_w, oimg_h;
     const uint8_t *mem;
     const volatile uint32_t *pv;
     uint32_t src, pitch, ox, oy, ow, oh, dsdx, dtdy, s0, vb;
@@ -5944,22 +5952,47 @@ static void ovl_composite(VkSurf *s)
             return;
         }
     }
-    if (!have || src != last_src || vb != last_vb || W != last_w || H != last_h) {
-        if (cap < (size_t)rw * rh * 4) {
+    /* The overlay rectangle in Xbox pixels (what is converted). */
+    {
+        uint32_t ex = ox + ow > 640 ? 640 : ox + ow, ey = oy + oh > 480 ? 480 : oy + oh;
+        ow = ex - ox; oh = ey - oy;
+    }
+    if (oimg && (oimg_w != ow || oimg_h != oh)) {
+        vkDeviceWaitIdle(s_dev);               /* a movie changes size rarely */
+        vkDestroyImageView(s_dev, oview, NULL);
+        vkDestroyImage(s_dev, oimg, NULL);
+        if (omem) vkFreeMemory(s_dev, omem, NULL);
+        else pool_release(oimg);
+        oimg = VK_NULL_HANDLE;
+        have = 0;
+    }
+    if (!oimg) {
+        if (!make_image(ow, oh, VK_FORMAT_B8G8R8A8_UNORM,
+                        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                        VK_IMAGE_USAGE_SAMPLED_BIT,
+                        VK_IMAGE_ASPECT_COLOR_BIT, &oimg, &oview, &omem)) {
+            oimg = VK_NULL_HANDLE;
+            return;
+        }
+        oimg_w = ow; oimg_h = oh;
+        have = 0;
+    }
+    if (!have || src != last_src || vb != last_vb) {
+        if (cap < (size_t)ow * oh * 4) {
             free(px);
-            cap = (size_t)rw * rh * 4;
+            cap = (size_t)ow * oh * 4;
             px = malloc(cap);
             if (!px) { cap = 0; return; }
         }
-        for (y = 0; y < rh; y++) {
-            uint32_t sy = (ry0 + y) * 480 / H, ty;
-            uint32_t *row = (uint32_t *)(px + (size_t)y * rw * 4);
+        for (y = 0; y < oh; y++) {
+            uint32_t sy = oy + y, ty;
+            uint32_t *row = (uint32_t *)(px + (size_t)y * ow * 4);
             const uint8_t *line;
             if (sy < oy) sy = oy;
             ty = (uint32_t)(((uint64_t)(sy - oy) * dtdy) >> 20);
             line = mem + 0x80000000u + src + (size_t)ty * pitch;
-            for (x = 0; x < rw; x++) {
-                uint32_t sx = (rx0 + x) * 640 / W, tx;
+            for (x = 0; x < ow; x++) {
+                uint32_t sx = ox + x, tx;
                 const uint8_t *q;
                 int Y, U, V, r, g, b;
                 if (sx < ox) sx = ox;
@@ -5978,28 +6011,48 @@ static void ovl_composite(VkSurf *s)
                 row[x] = 0xFF000000u | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
             }
         }
-        have = 1;
-        last_src = src; last_vb = vb; last_w = W; last_h = H;
+        have = 2;                              /* converted, not uploaded yet */
+        last_src = src; last_vb = vb;
         if (!said++)
             fprintf(stderr, "[vk] PVIDEO overlay composited over the title's frames "
-                    "(%ux%u at %u,%u; RECOMP_VK_OVERLAY_OVER_FLIPS=0 off)\n", ow, oh, ox, oy);
+                    "(%ux%u at %u,%u, scaled by the GPU; RECOMP_VK_OVERLAY_OVER_FLIPS=0 off)\n",
+                    ow, oh, ox, oy);
     }
     end_rendering();
     barrier_all();
-    at = ring_alloc((VkDeviceSize)rw * rh * 4, 16, &dst);
-    if (!dst)
-        return;
-    memcpy(dst, px, (size_t)rw * rh * 4);
-    memset(&rg, 0, sizeof rg);
-    rg.bufferOffset = at;
-    rg.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    rg.imageSubresource.layerCount = 1;
-    rg.imageOffset.x = (int32_t)rx0;
-    rg.imageOffset.y = (int32_t)ry0;
-    rg.imageExtent.width = rw;
-    rg.imageExtent.height = rh;
-    rg.imageExtent.depth = 1;
-    vkCmdCopyBufferToImage(s_cb, s_f->ring, s->image, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
+    if (have == 2) {
+        at = ring_alloc((VkDeviceSize)ow * oh * 4, 16, &dst);
+        if (!dst)
+            return;
+        memcpy(dst, px, (size_t)ow * oh * 4);
+        memset(&rg, 0, sizeof rg);
+        rg.bufferOffset = at;
+        rg.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        rg.imageSubresource.layerCount = 1;
+        rg.imageExtent.width = ow;
+        rg.imageExtent.height = oh;
+        rg.imageExtent.depth = 1;
+        vkCmdCopyBufferToImage(s_cb, s_f->ring, oimg, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
+        barrier_all();
+        have = 1;
+    }
+    {
+        VkImageBlit bl;
+        memset(&bl, 0, sizeof bl);
+        bl.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        bl.srcSubresource.layerCount = 1;
+        bl.srcOffsets[1].x = (int32_t)ow;
+        bl.srcOffsets[1].y = (int32_t)oh;
+        bl.srcOffsets[1].z = 1;
+        bl.dstSubresource = bl.srcSubresource;
+        bl.dstOffsets[0].x = (int32_t)rx0;
+        bl.dstOffsets[0].y = (int32_t)ry0;
+        bl.dstOffsets[1].x = (int32_t)(rx0 + rw);
+        bl.dstOffsets[1].y = (int32_t)(ry0 + rh);
+        bl.dstOffsets[1].z = 1;
+        vkCmdBlitImage(s_cb, oimg, VK_IMAGE_LAYOUT_GENERAL, s->image, VK_IMAGE_LAYOUT_GENERAL,
+                       1, &bl, VK_FILTER_LINEAR);
+    }
     barrier_all();
     s->dirty = 1;
     s_drew_any = 1;
