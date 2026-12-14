@@ -31,6 +31,12 @@
 #   FFMPEG_DIR       VP6-only LGPL FFmpeg for the movies (tools/build_ffmpeg_vp6.sh
 #                    switch; default out/work/ffmpeg-vp6-switch). Without
 #                    it the lifted (slow) decoder plays them.
+#   SWITCH2=1        build for the Switch 2 (kaiHEN): libounce's toolchain
+#                    ($DEVKITPRO/libounce/cmake/Switch2.cmake), OunceVK from
+#                    $DEVKITPRO/portlibs/switch2 as NVK_SDK, guest memory
+#                    through libkaihen. Vulkan only. Stages tsfpx-switch2.nro,
+#                    built in out/work/build-switch2. The Switch 1 glslang and
+#                    FFmpeg builds (C/C++ libraries only) link unchanged.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -40,7 +46,22 @@ GEN="${NFSU2_GEN_DIR:-$REPO/out/work/gen}"
 GAME="${NFSU2_GAME_SRC:-$REPO/out/work/game}"
 SD="${SD_ROOT:-$REPO/switch_sd}"
 VK="${VULKAN:-1}"
-if [ "$VK" = "1" ]; then
+S2="${SWITCH2:-0}"
+TOOLCHAIN="$DEVKITPRO/cmake/Switch.cmake"
+if [ "$S2" = "1" ]; then
+    VK=1
+    TOOLCHAIN="$DEVKITPRO/libounce/cmake/Switch2.cmake"
+    [ -f "$TOOLCHAIN" ] || { echo "error: no libounce in $DEVKITPRO (install ounce-devkit)" >&2; exit 1; }
+    [ -f "$DEVKITPRO/portlibs/switch2/lib/libvulkan.a" ] || { echo "error: no OunceVK in $DEVKITPRO/portlibs/switch2" >&2; exit 1; }
+    BUILD="${BUILD_DIR:-$REPO/out/work/build-switch2}"
+    NRO_NAME=tsfpx-switch2.nro
+    NVK_SDK="${NVK_SDK:-$DEVKITPRO/portlibs/switch2}"
+    GLSLANG_DIR="${GLSLANG_DIR:-$REPO/out/work/glslang-switch}"
+    VK_ARGS=(-DNFSU2_VULKAN=ON -DNVK_SDK="$NVK_SDK"
+             -Dglslang_DIR="$GLSLANG_DIR/lib/cmake/glslang")
+    # The flags switch2vars.sh exports would be added to the toolchain's.
+    unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS LIBS ARCH
+elif [ "$VK" = "1" ]; then
     BUILD="${BUILD_DIR:-$REPO/out/work/build-switch-vk}"
     NRO_NAME=tsfpx-vulkan.nro
     NVK_SDK="${NVK_SDK:-$REPO/out/work/nvk-sdk}"
@@ -95,7 +116,7 @@ if [ -z "${JOBS:-}" ]; then
 fi
 
 cmake -S "$REPO" -B "$BUILD" -G Ninja \
-    -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake" \
+    -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
     -DCMAKE_BUILD_TYPE=Release \
     -DXBOXRECOMP_DIR="$TK" -DNFSU2_GEN_DIR="$GEN" \
     -DNFSU2_SWITCH_ICON="$REPO/assets/icon.jpg" "${VK_ARGS[@]}" "${FF_ARGS[@]}" \
@@ -107,6 +128,10 @@ mkdir -p "$DEST"
 cp "$BUILD/clx_recomp.nro" "$DEST/$NRO_NAME"
 # Default settings, only when the card has none (edits there are kept).
 [ -f "$DEST/clx_env.txt" ] || cp "$REPO/switch/clx_env.txt" "$DEST/clx_env.txt"
+# Switch 2: its own render scales (1080p window) and the FPS/resolution OSD on.
+if [ "$S2" = "1" ] && [ ! -f "$DEST/clx_options.txt" ]; then
+    cp "$REPO/switch/clx_options_switch2.txt" "$DEST/clx_options.txt"
+fi
 echo
 echo "staged $DEST"
 echo "  $NRO_NAME $(stat -c %s "$DEST/$NRO_NAME") bytes"

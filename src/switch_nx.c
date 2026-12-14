@@ -961,6 +961,14 @@ static void prof_start(void)
     const char *e = getenv("RECOMP_NX_PROFILE");
     if (!e || (*e != '1' && *e != '2'))
         return;
+#if defined(__SWITCH2__)
+    /* svcSetThreadActivity / svcGetThreadContext3 may be outside the host
+     * game's syscall policy, and such an SVC ends the process. */
+    if (!envIsSyscallHinted(0x32) || !envIsSyscallHinted(0x33)) {
+        fprintf(stderr, "[prof] Switch 2: thread-context syscalls not granted, profiler off\n");
+        return;
+    }
+#endif
     s_prof_all = *e == '2';
     /* Sample only from <s> seconds after boot: a problem that starts late
      * in a long session (the 1 kHz file grows ~1 MB per 10 s). */
@@ -1115,6 +1123,9 @@ static int s_dock_only;                    /* clocks set while docked only */
 static int s_scale_env;
 #ifdef NFSU2_VULKAN
 extern volatile int nv2a_vk_scale_pct, nv2a_vk_fxaa, nv2a_vk_aniso;
+#if defined(__SWITCH2__)
+extern volatile int nv2a_vk_out_h;
+#endif
 #endif
 
 /* clx_options.c reads the file (the menu changes and saves it); here the
@@ -1149,6 +1160,13 @@ static void mode_apply(void)
 #ifdef NFSU2_VULKAN
     if (!s_scale_env)
         nv2a_vk_scale_pct = docked ? g_clx.scale_docked : g_clx.scale_handheld;
+#if defined(__SWITCH2__)
+    /* Output (window) height for this mode: 1080p handheld, up to 4K docked.
+     * -1: the renderer fixed it (RECOMP_VK_WINDOW, or a size it refused). */
+    if (nv2a_vk_out_h >= 0)
+        nv2a_vk_out_h = docked ? g_clx.out_docked : g_clx.out_handheld;
+    printf("[mode] output %dp\n", docked ? g_clx.out_docked : g_clx.out_handheld);
+#endif
 #else
     /* GL reads its scale once, from RECOMP_GL_SCALE, when the renderer starts
      * (after this first call): hand it this mode's. It cannot rescale later,
@@ -1240,6 +1258,16 @@ static void clk_apply(void)
 
     options_load();
     mode_apply();
+#if defined(__SWITCH2__)
+    /* Switch 2: no clkrst/pcv for homebrew under kaiHEN (Switch 1 clock
+     * code ended the process right after start in our NFSU ports), and the
+     * A78C cores at stock clocks are well ahead of a boosted Switch 1. */
+    (void)boost_mhz; (void)i; (void)any; (void)db;
+    if (getenv("NFSU2_CPU_MHZ") || getenv("NFSU2_GPU_MHZ") || getenv("NFSU2_MEM_MHZ")
+            || getenv("CLX_DOCK_BOOST"))
+        printf("[clock] Switch 2: clock settings in clx_env.txt are ignored\n");
+    return;
+#endif
     for (i = 0; i < 3; i++) {
         const char *e = getenv(s_clk[i].env);
         double mhz = e ? atof(e) : 0;
@@ -1447,7 +1475,11 @@ void switch_boot(void)
                                         NULL, 0x8000, 0x2C, -2)))
             threadStart(&t);
     }
+#if !defined(__SWITCH2__)
+    /* SaltyNX / Status Monitor do not exist on the Switch 2; the FPS and
+     * resolution are on the port's own OSD (RECOMP_FPS_OSD). */
     switch_saltynx_start();
+#endif
     loader_start();
     prof_start();
 }

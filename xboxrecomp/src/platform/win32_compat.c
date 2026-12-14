@@ -1626,6 +1626,12 @@ typedef struct {
 } nx_region;
 
 #define NX_MAX_REGIONS 256
+#if defined(__SWITCH2__)
+/* switch2_guest_mem.c: heap pages mapped at a guest address by kaiHEN's RO. */
+int      s2mem_available(void);
+uint32_t s2mem_map(uintptr_t dst, void *src, size_t len);
+uint32_t s2mem_unmap(uintptr_t dst, void *src, size_t len);
+#endif
 static nx_region       s_nx[NX_MAX_REGIONS];
 static pthread_mutex_t s_nx_lock = PTHREAD_MUTEX_INITIALIZER;
 static int             s_nx_first_reserve = 1;
@@ -1642,7 +1648,7 @@ static int             s_nx_first_reserve = 1;
  *                One view per block, so a second view of a mapping cannot
  *                alias the first: it fails, and the memory layout carries on
  *                without the RAM mirrors and the tiled-aperture view. */
-enum { NX_UNKNOWN, NX_SHARED, NX_PHYSICAL };
+enum { NX_UNKNOWN, NX_SHARED, NX_PHYSICAL, NX_KAIHEN };
 static int s_nx_mode = NX_UNKNOWN;
 
 static void nx_probe(void)
@@ -1651,6 +1657,17 @@ static void nx_probe(void)
 
     if (s_nx_mode != NX_UNKNOWN)
         return;
+#if defined(__SWITCH2__)
+    /* Switch 2 (kaiHEN): the game's syscall policy has neither shared- nor
+     * code-memory SVCs, and an SVC outside it ends the process. RO maps the
+     * heap blocks for us (switch2_guest_mem.c). */
+    (void)h;
+    s_nx_mode = NX_KAIHEN;
+    if (!s2mem_available())
+        fprintf(stderr, "  [NX2] WARNING: no kaiHEN RO session (not started from"
+                        " kaiHEN's hbloader?): guest memory cannot be mapped\n");
+    return;
+#endif
     /* Ask the loader first. On the console an SVC outside the process's
      * permitted set does not fail -- the kernel terminates the process, and
      * hbloader does not grant homebrew CreateSharedMemory (0x50). The code-
@@ -1697,6 +1714,29 @@ static int nx_commit(uintptr_t a, size_t len)
     Handle shm = 0;
     Result rc;
 
+#if defined(__SWITCH2__)
+    if (s_nx_mode == NX_KAIHEN) {
+        void *src = memalign(0x1000, len);
+        nx_region *r;
+        uint32_t krc;
+        (void)shm; (void)rc;
+        if (!src) {
+            fprintf(stderr, "  [NX2] out of heap for %zu KB at %p\n", len / 1024, (void *)a);
+            return 0;
+        }
+        krc = s2mem_map(a, src, len);
+        if (krc) {
+            fprintf(stderr, "  [NX2] RO image of %zu KB at %p failed: 0x%X\n",
+                    len / 1024, (void *)a, krc);
+            free(src);
+            return 0;
+        }
+        memset((void *)a, 0, len);
+        r = nx_add(a, len, 0, 0, 0);
+        if (r) r->src = src;
+        return 1;
+    }
+#endif
     if (s_nx_mode == NX_PHYSICAL) {
         void *src = memalign(0x1000, len);
         nx_region *r;
@@ -1839,6 +1879,14 @@ BOOL VirtualFree(LPVOID address, SIZE_T size, DWORD freeType)
         } else if (r->alias_of) {
             svcUnmapProcessMemory((void *)r->addr, envGetOwnProcessHandle(),
                                   (u64)r->alias_of, r->len);
+#if defined(__SWITCH2__)
+        } else if (r->src && s_nx_mode == NX_KAIHEN) {
+            uint32_t krc = s2mem_unmap(r->addr, r->src, r->len);
+            if (krc)                     /* pages still mapped: keep the block */
+                fprintf(stderr, "  [NX2] unmap %p failed: 0x%X\n", (void *)r->addr, krc);
+            else
+                free(r->src);
+#endif
         } else if (r->src) {
             svcControlCodeMemory(r->shm, CodeMapOperation_UnmapOwner,
                                  (void *)r->addr, r->len, 0);

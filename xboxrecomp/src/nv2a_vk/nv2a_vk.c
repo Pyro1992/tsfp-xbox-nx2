@@ -421,6 +421,18 @@ static uint32_t s_max_size = 4096;
  * Options -> Video); 0 = none, keep RECOMP_GL_SCALE. Applied at the next
  * flip (rescale_surfaces). */
 volatile int nv2a_vk_scale_pct;
+/* Switch 2: the output (window and swapchain) height the port wants for the
+ * current mode -- 1080, 1440 or 2160, 16:9 -- set by switch_nx.c on
+ * dock/undock and by the menu; 0 = leave it. Applied at the next flip. */
+volatile int nv2a_vk_out_h;
+/* Highest render scale: 4x, 4.5x on the Switch 2 (480 lines x 4.5 = 2160,
+ * native 4K for its docked output). */
+#if defined(__SWITCH2__)
+#define VK_MAX_SCALE 4.5
+#else
+#define VK_MAX_SCALE 4.0
+#endif
+static unsigned s_win_w, s_win_h;          /* what the NWindow is set to */
 
 /* The stored size of a w x h surface at the current scale, capped per axis
  * by the device's image limits. */
@@ -3059,8 +3071,13 @@ static int create_swapchain(void)
     }
     s_sc_extent = caps.currentExtent;
     if (s_sc_extent.width == 0xFFFFFFFFu) {
+#if defined(__SWITCH2__)
+        s_sc_extent.width = s_win_w ? s_win_w : 1920;
+        s_sc_extent.height = s_win_h ? s_win_h : 1080;
+#else
         s_sc_extent.width = 1280;
         s_sc_extent.height = 720;
+#endif
     }
     ci.surface = s_surface;
     ci.minImageCount = caps.minImageCount < 3 ? 3 : caps.minImageCount;
@@ -3292,7 +3309,7 @@ static int ready(void)
         if (pp.limits.maxFramebufferHeight < m) m = pp.limits.maxFramebufferHeight;
         s_max_size = m ? m : 4096;
         if (!(k > 0.0)) k = 1.0;                    /* unset, 0 or garbage */
-        s_scale = k < 0.5 ? 0.5 : k > 4.0 ? 4.0 : k;
+        s_scale = k < 0.5 ? 0.5 : k > VK_MAX_SCALE ? VK_MAX_SCALE : k;
         e = getenv("RECOMP_VK_SQUARE");
         s_square_env = !(e && *e == '0');      /* allowed; widescreen decides per flip */
         e = getenv("RECOMP_GL_SCALE_X");
@@ -3302,7 +3319,7 @@ static int ready(void)
         s_square = s_square_env && xbox_video_widescreen() && nv2a_vk_square;
         s_wide = xbox_wide_ratio;
         if (k > 0.0)
-            s_xratio = (k < 0.5 ? 0.5 : k > 4.0 * 4.0 / 3.0 ? 4.0 * 4.0 / 3.0 : k) / s_scale;
+            s_xratio = (k < 0.5 ? 0.5 : k > VK_MAX_SCALE * 4.0 / 3.0 ? VK_MAX_SCALE * 4.0 / 3.0 : k) / s_scale;
         s_scale_x = s_scale * s_xratio;
         if (s_scale != 1.0 || s_scale_x != 1.0 || s_square)
             fprintf(stderr, "  [VK] rendering at %g x %g (RECOMP_GL_SCALE[_X] or options)%s, surfaces up to %u\n",
@@ -3362,7 +3379,27 @@ static int ready(void)
     {
         NWindow *win = nwindowGetDefault();
         VkViSurfaceCreateInfoNN sci = { VK_STRUCTURE_TYPE_VI_SURFACE_CREATE_INFO_NN };
+#if defined(__SWITCH2__)
+        /* Switch 2: a 1080p panel; docked up to 4K (nv2a_vk_out_h, the
+         * port's output option). RECOMP_VK_WINDOW=WxH fixes another size. */
+        {
+            unsigned ww = 1920, wh = 1080;
+            const char *e = getenv("RECOMP_VK_WINDOW");
+            if (e && sscanf(e, "%ux%u", &ww, &wh) == 2) {
+                nv2a_vk_out_h = -1;          /* fixed: the option does not change it */
+            } else if (nv2a_vk_out_h >= 720) {
+                wh = (unsigned)nv2a_vk_out_h;
+                ww = wh * 16 / 9;
+            }
+            if (ww < 640 || wh < 360 || ww > 3840 || wh > 2160)
+                ww = 1920, wh = 1080;
+            nwindowSetDimensions(win, ww, wh);
+            s_win_w = ww; s_win_h = wh;
+            fprintf(stderr, "  [VK] Switch 2 window %ux%u\n", ww, wh);
+        }
+#else
         nwindowSetDimensions(win, 1280, 720);
+#endif
         sci.window = win;
         if (vkCreateViSurfaceNN(s_inst, &sci, NULL, &s_surface) != VK_SUCCESS) {
             LOGE("vkCreateViSurfaceNN failed\n");
@@ -5234,6 +5271,15 @@ static void osd_rects(VkClearRect *r, uint32_t *n, uint32_t max, const char *str
     for (c = str; *c; c++) {
         unsigned m;
         int x;
+        if (*c == ' ') {                     /* a gap one digit wide */
+            i++;
+            continue;
+        }
+        if (*c == 'x') {                     /* a small centred square */
+            x = x0 + i++ * (dw + 2 * u);
+            OSD_RECT(x + dw / 2 - u, top - dh / 2 - u, 2 * u, 2 * u);
+            continue;
+        }
         if (*c < '0' || *c > '9')
             continue;
         m = seg[*c - '0'];
@@ -5281,14 +5327,31 @@ static int digits_in(const char *s)
     return n;
 }
 
+/* Glyph slots osd_rects uses for s: digits, 'x' and spaces. */
+static int glyphs_in(const char *s)
+{
+    int n = 0;
+    for (; *s; s++)
+        n += (*s >= '0' && *s <= '9') || *s == 'x' || *s == ' ';
+    return n;
+}
+
+/* The internal size of the surface presented last (its stored pixels, the
+ * render scale applied), for the OSD's resolution line. */
+static uint32_t s_osd_rw, s_osd_rh;
+
+/* RECOMP_OSD_RES=0 hides the resolution line under the FPS (default on):
+ * "<render w>x<render h> <output w>x<output h>". */
 static void osd_fps(VkExtent2D ext)
 {
     static int on = -1;
     static unsigned shown, frames;
     static uint64_t t0;
     static const char *tag;
-    VkClearRect back[2], fg[64], tg[96];
-    uint32_t nb = 0, nf = 0, nt = 0;
+    static int res_on = -1;
+    VkClearRect back[3], fg[64], tg[96], rg[160];
+    uint32_t nb = 0, nf = 0, nt = 0, nr = 0;
+    char res[32];
     uint64_t now = hz_now();
     int H = (int)ext.height, u, ut;
     char buf[12];
@@ -5301,6 +5364,8 @@ static void osd_fps(VkExtent2D ext)
         tag = getenv("RECOMP_OSD_TAG");
         if (tag && !digits_in(tag))
             tag = NULL;
+        e = getenv("RECOMP_OSD_RES");
+        res_on = !(e && *e == '0');
         t0 = now;
     }
     if (!ovl_fps_osd)
@@ -5317,12 +5382,23 @@ static void osd_fps(VkExtent2D ext)
     snprintf(buf, sizeof buf, "%u", shown);
     osd_back(&back[nb++], digits_in(buf), 3 * u, H - 3 * u, u, H);
     osd_rects(fg, &nf, 64, buf, 3 * u, H - 3 * u, u, H);
-    if (tag) {
-        osd_back(&back[nb++], digits_in(tag), 3 * u, H - 13 * u, ut, H);
-        osd_rects(tg, &nt, 96, tag, 3 * u, H - 13 * u, ut, H);
+    {
+        int row = 13 * u;                     /* the next line under the FPS */
+        if (res_on && s_osd_rw && s_osd_rh) {
+            snprintf(res, sizeof res, "%ux%u %ux%u", s_osd_rw, s_osd_rh,
+                     ext.width, ext.height);
+            osd_back(&back[nb++], glyphs_in(res), 3 * u, H - row, ut, H);
+            osd_rects(rg, &nr, 160, res, 3 * u, H - row, ut, H);
+            row += 10 * ut;
+        }
+        if (tag) {
+            osd_back(&back[nb++], digits_in(tag), 3 * u, H - row, ut, H);
+            osd_rects(tg, &nt, 96, tag, 3 * u, H - row, ut, H);
+        }
     }
     osd_clear(back, nb, 0, 0, 0);
     osd_clear(fg, nf, 1, 1, 0);
+    osd_clear(rg, nr, 0.4f, 0.9f, 1.0f);
     osd_clear(tg, nt, 0.6f, 0.6f, 0.6f);
 }
 
@@ -5450,8 +5526,11 @@ static int present_fxaa(VkSurf *s, VkImage dst, VkImageView dview, VkFormat fmt,
     pc[7] = nv2a_vk_fxaa ? 1.0f : 0.0f; /* FXAA, or a plain copy */
     vkCmdPushConstants(s_cb, s_pp_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
     vkCmdDraw(s_cb, 3, 1, 0, 0);
-    if (final == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
-        osd_fps(ext);                   /* the swapchain only, not dumps */
+    if (final == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR) {
+        s_osd_rw = s->pw;
+        s_osd_rh = s->ph;
+        osd_fps(ext);
+    }                   /* the swapchain only, not dumps */
     p_end_rendering(s_cb);
     b.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     b.dstAccessMask = final == VK_IMAGE_LAYOUT_GENERAL ? VK_ACCESS_MEMORY_READ_BIT : 0;
@@ -6029,7 +6108,7 @@ static void vk_flip(void)
     s_rt_depth = NULL;
     {
         int pct = nv2a_vk_scale_pct;
-        double k = pct < 50 ? 0.0 : pct > 400 ? 4.0 : pct / 100.0;
+        double k = pct < 50 ? 0.0 : pct > (int)(VK_MAX_SCALE * 100) ? VK_MAX_SCALE : pct / 100.0;
         int sq = s_square_env && xbox_video_widescreen() && nv2a_vk_square;
         float wide = xbox_wide_ratio;
         if (!(k > 0.0))
@@ -6097,6 +6176,47 @@ static void vk_flip(void)
         present_drain();
         fs_add(FS_ACQUIRE, hz_now() - t0);
     }
+#if defined(__SWITCH2__)
+    /* A new output size (dock/undock, the menu). libounce only lets the
+     * NWindow change size while no buffers are configured, so the swapchain
+     * goes first (the driver releases the window's buffers), then the
+     * window, then a new swapchain. Anything refused: back to what worked,
+     * and the option stops asking until the next start. */
+    if (!s_headless && nv2a_vk_out_h >= 720 && (unsigned)nv2a_vk_out_h != s_win_h) {
+        unsigned oh = s_win_h, ow = s_win_w, i;
+        unsigned wh = (unsigned)nv2a_vk_out_h > 2160 ? 2160 : (unsigned)nv2a_vk_out_h;
+        Result rc;
+        vkDeviceWaitIdle(s_dev);
+        for (i = 0; i < 8; i++)
+            if (s_sc_views[i]) {
+                vkDestroyImageView(s_dev, s_sc_views[i], NULL);
+                s_sc_views[i] = VK_NULL_HANDLE;
+            }
+        if (s_swapchain) {
+            vkDestroySwapchainKHR(s_dev, s_swapchain, NULL);
+            s_swapchain = VK_NULL_HANDLE;
+        }
+        rc = nwindowSetDimensions(nwindowGetDefault(), wh * 16 / 9, wh);
+        if (R_SUCCEEDED(rc)) {
+            s_win_w = wh * 16 / 9;
+            s_win_h = wh;
+        } else {
+            fprintf(stderr, "  [VK] window resize to %up refused (0x%X): staying at %ux%u"
+                            " until the next start\n", wh, rc, ow, oh);
+            nv2a_vk_out_h = -1;
+        }
+        if (!create_swapchain() && s_win_h != oh) {
+            fprintf(stderr, "  [VK] %ux%u swapchain refused, back to %ux%u\n",
+                    s_win_w, s_win_h, ow, oh);
+            nwindowSetDimensions(nwindowGetDefault(), ow, oh);
+            s_win_w = ow; s_win_h = oh;
+            nv2a_vk_out_h = -1;
+            create_swapchain();
+        } else {
+            fprintf(stderr, "  [VK] output now %ux%u\n", s_win_w, s_win_h);
+        }
+    }
+#endif
     if (!s_headless) {
         uint64_t t0 = hz_now();
         VkResult rr = vkAcquireNextImageKHR(s_dev, s_swapchain, UINT64_MAX, s_f->acquired,

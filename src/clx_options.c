@@ -11,6 +11,8 @@
  *   volume=0..100              (RECOMP_AUDIO_VOLUME)
  *   scale_handheld=150         render scale % (Switch handheld; on a PC the render scale)
  *   scale_docked=225           render scale % (Switch docked)
+ *   output_handheld=1080       Switch 2: output height handheld, 720 | 1080
+ *   output_docked=2160         Switch 2: output height docked, 1080 | 1440 | 2160 (4K)
  *   aniso=16                   anisotropic filtering 1/2/4/8/16 (Vulkan)
  *   fxaa=1                     FXAA on the presented frame (Vulkan)
  *   button_glyphs=switch|xbox|ps   button icons (default switch on the Switch, xbox on a PC)
@@ -159,6 +161,8 @@ void clx_options_load(void)
             else if (!strcmp(line, "volume")) setenv("RECOMP_AUDIO_VOLUME", v, 1);
             else if (!strcmp(line, "scale_handheld")) g_clx.scale_handheld = atoi(v);
             else if (!strcmp(line, "scale_docked")) g_clx.scale_docked = atoi(v);
+            else if (!strcmp(line, "output_handheld")) g_clx.out_handheld = atoi(v);
+            else if (!strcmp(line, "output_docked")) g_clx.out_docked = atoi(v);
             else if (!strcmp(line, "aniso")) g_clx.aniso = atoi(v);
             else if (!strcmp(line, "fxaa")) g_clx.fxaa = atoi(v) != 0;
             else if (!strcmp(line, "button_glyphs"))
@@ -205,8 +209,19 @@ void clx_options_load(void)
     g_clx.fps_osd = on(getenv("RECOMP_FPS_OSD"));
     if ((e = getenv("RECOMP_AUDIO_VOLUME"))) g_clx.volume = atoi(e);
     if (g_clx.volume < 0 || g_clx.volume > 100) g_clx.volume = 100;
+#if defined(__SWITCH2__)
+    /* Switch 2: a 1080p window (225% = 1440x1080, the panel's height) and an
+     * Ampere GPU several times a Switch 1's: docked renders above 1080p and
+     * is scaled down (supersampling). */
+    if (g_clx.scale_docked < 50 || g_clx.scale_docked > 450) g_clx.scale_docked = 300;
+    if (g_clx.scale_handheld < 50 || g_clx.scale_handheld > 400) g_clx.scale_handheld = 225;
+    if (g_clx.out_handheld != 720 && g_clx.out_handheld != 1080) g_clx.out_handheld = 1080;
+    if (g_clx.out_docked != 1080 && g_clx.out_docked != 1440 && g_clx.out_docked != 2160)
+        g_clx.out_docked = 2160;
+#else
     if (g_clx.scale_docked < 50 || g_clx.scale_docked > 400) g_clx.scale_docked = 225;
     if (g_clx.scale_handheld < 50 || g_clx.scale_handheld > 400) g_clx.scale_handheld = 150;
+#endif
     if (g_clx.aniso < 1) g_clx.aniso = 1;
     if (g_clx.aniso > 16) g_clx.aniso = 16;
     /* What the boot code reads (main.c, the renderers). */
@@ -228,7 +243,7 @@ static const char *const k_keys[] = {
     "aspect", "fps", "camera", "camera_invert_y", "camera_invert", "aim_speed", "gyro_aim", "gyro_sens",
     "gyro_invert_x", "gyro_invert_y",
     "bubble", "fps_counter",
-    "volume", "scale_handheld", "scale_docked", "aniso", "fxaa", "button_glyphs",
+    "volume", "scale_handheld", "scale_docked", "output_handheld", "output_docked", "aniso", "fxaa", "button_glyphs",
     "vignette", "grass_wind", "language",
 };
 
@@ -277,6 +292,9 @@ int clx_options_save(void)
             g_clx.scale_handheld, g_clx.scale_docked, g_clx.aniso, g_clx.fxaa ? 1 : 0,
             g_clx.glyphs == 0 ? "xbox" : g_clx.glyphs == 2 ? "ps" : "switch",
             g_clx.vignette ? 1 : 0, g_clx.grass_wind ? 1 : 0, clx_language_name(g_clx.language));
+#if defined(__SWITCH2__)
+    fprintf(out, "output_handheld=%d\noutput_docked=%d\n", g_clx.out_handheld, g_clx.out_docked);
+#endif
 #if CLX_PC_INPUT
     {
         int i;

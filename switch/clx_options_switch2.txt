@@ -1,0 +1,8 @@
+scale_docked=300
+scale_handheld=225
+output_docked=2160
+output_handheld=1080
+aniso=16
+fxaa=1
+aspect=16:9
+fps_counter=1

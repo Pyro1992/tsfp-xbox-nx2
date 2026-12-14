@@ -15,7 +15,17 @@ target_include_directories(xbox_nv2a_vk PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(glslang CONFIG REQUIRED)
 target_link_libraries(xbox_nv2a_vk PUBLIC glslang::glslang glslang::glslang-default-resource-limits)
 
-if(NINTENDO_SWITCH)
+if(NINTENDO_SWITCH2)
+    # Switch 2: OunceVK (NVK for the GA10F) from ounce-devkit, one relocatable
+    # object that needs only libounce (-lnx). No mesa-switch stubs: OunceVK
+    # keeps Mesa's own symbols local.
+    set(NVK_SDK "$ENV{DEVKITPRO}/portlibs/switch2" CACHE PATH "OunceVK prefix (portlibs/switch2)")
+    if(NOT EXISTS "${NVK_SDK}/lib/libvulkan.a")
+        message(FATAL_ERROR "no OunceVK in '${NVK_SDK}' (install ounce-devkit: libounce, ouncevk, libkaihen)")
+    endif()
+    target_include_directories(xbox_nv2a_vk PUBLIC "${NVK_SDK}/include")
+    target_link_libraries(xbox_nv2a_vk PUBLIC "${NVK_SDK}/lib/libvulkan.a" nx stdc++ m)
+elseif(NINTENDO_SWITCH)
     set(NVK_SDK "" CACHE PATH "mesa-switch install prefix (holds lib/libvulkan.a, include/vulkan)")
     if(NOT EXISTS "${NVK_SDK}/lib/libvulkan.a")
         message(FATAL_ERROR "NVK_SDK must point at a mesa-switch install (no lib/libvulkan.a in '${NVK_SDK}')")

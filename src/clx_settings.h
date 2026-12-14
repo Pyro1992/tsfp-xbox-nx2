@@ -22,6 +22,8 @@ typedef struct {
     volatile int volume;         /* 0..100 */
     volatile int scale_handheld; /* render scale, % (Switch handheld; PC: the scale) */
     volatile int scale_docked;   /* render scale, % (Switch docked) */
+    volatile int out_handheld;   /* Switch 2: output height handheld (720, 1080) */
+    volatile int out_docked;     /* Switch 2: output height docked (1080, 1440, 2160) */
     volatile int aniso;          /* 1..16 (Vulkan) */
     volatile int fxaa;           /* (Vulkan) */
     volatile int glyphs;         /* button icons: 0 Xbox, 1 Switch, 2 PlayStation */

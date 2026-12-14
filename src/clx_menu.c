@@ -65,7 +65,12 @@ static const Item k_items[] = {
     { "FPS COUNTER", &g_clx.fps_osd, 2, { 0, 1 }, { "OFF", "ON" }, 0 },
     { "BUTTON ICONS", &g_clx.glyphs, 3, { 1, 0, 2 }, { "SWITCH", "XBOX", "PLAYSTATION" }, RESTART },
     { "VOLUME", &g_clx.volume, 6, { 0, 20, 40, 60, 80, 100 }, { 0 }, 0 },
-#if defined(__SWITCH__)
+#if defined(__SWITCH2__)
+    { "SCALE HANDHELD", &g_clx.scale_handheld, 6, { 150, 175, 200, 225, 250, 300 }, { 0 }, GL_RESTART },
+    { "SCALE DOCKED", &g_clx.scale_docked, 6, { 200, 250, 300, 350, 400, 450 }, { 0 }, GL_RESTART },
+    { "OUTPUT HANDHELD", &g_clx.out_handheld, 2, { 720, 1080 }, { "720P", "1080P" }, 0 },
+    { "OUTPUT DOCKED", &g_clx.out_docked, 3, { 1080, 1440, 2160 }, { "1080P", "1440P", "4K" }, 0 },
+#elif defined(__SWITCH__)
     { "SCALE HANDHELD", &g_clx.scale_handheld, 5, { 100, 125, 150, 175, 200 }, { 0 }, GL_RESTART },
     { "SCALE DOCKED", &g_clx.scale_docked, 6, { 100, 150, 200, 225, 250, 300 }, { 0 }, GL_RESTART },
 #else
@@ -155,6 +160,10 @@ static void apply(const Item *it)
         xa2_set_master_volume(g_clx.volume / 100.0f);
     else if (it->val == &g_clx.scale_handheld || it->val == &g_clx.scale_docked)
         clx_scale_apply();
+#if defined(__SWITCH2__)
+    else if (it->val == &g_clx.out_handheld || it->val == &g_clx.out_docked)
+        clx_scale_apply();
+#endif
 #if defined(NFSU2_VULKAN)
     else if (it->val == &g_clx.aniso)
         nv2a_vk_aniso = g_clx.aniso;

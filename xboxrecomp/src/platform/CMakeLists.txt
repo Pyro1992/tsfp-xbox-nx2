@@ -38,4 +38,11 @@ else()
     find_package(Threads REQUIRED)
     target_link_libraries(platform PUBLIC Threads::Threads)
     target_compile_options(platform PRIVATE -Wall -Wextra -Wno-unused-parameter -O2)
+    # Switch 2 (libounce's toolchain sets NINTENDO_SWITCH2): guest memory is
+    # mapped by kaiHEN's RO service (switch2_guest_mem.c), from libkaihen
+    # (ounce-devkit's libkaihen package: kaihen.h and -lkaihen).
+    if(NINTENDO_SWITCH2)
+        target_sources(platform PRIVATE switch2_guest_mem.c)
+        target_link_libraries(platform PUBLIC kaihen)
+    endif()
 endif()
