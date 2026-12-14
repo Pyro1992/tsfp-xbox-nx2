@@ -69,6 +69,39 @@ static const uint8_t k_font[64][7] = {
     {0x04,0x0A,0x11,0x00,0x00,0x00,0x00}, {0x00,0x00,0x00,0x00,0x00,0x00,0x1F}, /* ^ _ */
 };
 
+/* Ä Ö Ü (UTF-8 C3 84/96/9C, lower case C3 A4/B6/BC), for the German menus. */
+static const uint8_t k_umlaut[3][7] = {
+    {0x0A,0x00,0x0E,0x11,0x1F,0x11,0x11},  /* Ä */
+    {0x0A,0x00,0x0E,0x11,0x11,0x11,0x0E},  /* Ö */
+    {0x0A,0x00,0x11,0x11,0x11,0x11,0x0E},  /* Ü */
+};
+
+/* The glyph at s (one character, its UTF-8 bytes): a k_font row, or an
+ * umlaut; *len gets the bytes it takes. */
+static const uint8_t *glyph_at(const char *s, int *len)
+{
+    int c = (unsigned char)s[0];
+    *len = 1;
+    if (c == 0xC3 && s[1]) {
+        int d = (unsigned char)s[1];
+        *len = 2;
+        if (d == 0x84 || d == 0xA4) return k_umlaut[0];
+        if (d == 0x96 || d == 0xB6) return k_umlaut[1];
+        if (d == 0x9C || d == 0xBC) return k_umlaut[2];
+        return k_font['?' - 32];
+    }
+    if (c >= 0x80) {                       /* another multi-byte character */
+        while ((s[*len] & 0xC0) == 0x80)
+            (*len)++;
+        return k_font['?' - 32];
+    }
+    if (c >= 'a' && c <= 'z')
+        c -= 32;
+    if (c < 32 || c > 95)
+        c = '?';
+    return k_font[c - 32];
+}
+
 void ovl_begin(void)
 {
     memset(s_back, 0, sizeof s_back);
@@ -88,21 +121,21 @@ void ovl_rect(int x, int y, int w, int h, uint32_t rgba)
 
 int ovl_text_width(int scale, const char *s)
 {
-    int n = (int)strlen(s);
+    int n = 0, len;
+    for (; *s; s += len, n++)
+        glyph_at(s, &len);
     return n ? (n * 6 - 1) * scale : 0;
 }
 
 void ovl_text(int x, int y, int scale, uint32_t rgba, const char *s)
 {
-    for (; *s; s++, x += 6 * scale) {
-        int c = (unsigned char)*s, r, b;
-        if (c >= 'a' && c <= 'z')
-            c -= 32;
-        if (c < 32 || c > 95)
-            c = '?';
+    int len;
+    for (; *s; s += len, x += 6 * scale) {
+        const uint8_t *g = glyph_at(s, &len);
+        int r, b;
         for (r = 0; r < 7; r++)
             for (b = 0; b < 5; b++)
-                if (k_font[c - 32][r] & (0x10 >> b))
+                if (g[r] & (0x10 >> b))
                     ovl_rect(x + b * scale, y + r * scale, scale, scale, rgba);
     }
 }

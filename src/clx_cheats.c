@@ -267,11 +267,11 @@ static void paint(void)
         uint32_t c = i == s_sel ? gold : white;
         if (i == s_sel)
             ovl_rect(x0 + 6, y - 3, w - 12, lh, OVL_RGBA(60, 64, 96, 255));
-        ovl_text(x0 + 16, y, sc, c, k_cheats[i].label);
+        ovl_text(x0 + 16, y, sc, c, clx_tr(k_cheats[i].label));
         if (i == s_msg_row && s_msg)
-            ovl_text(x0 + w - 20 - ovl_text_width(sc, s_msg), y, sc, green, s_msg);
+            ovl_text(x0 + w - 20 - ovl_text_width(sc, clx_tr(s_msg)), y, sc, green, clx_tr(s_msg));
     }
-    ovl_text(x0 + 16, y0 + h - 20, 1, grey, "UP/DOWN CHOOSE   A APPLY   B CLOSE");
+    ovl_text(x0 + 16, y0 + h - 20, 1, grey, clx_tr("UP/DOWN CHOOSE   A APPLY   B CLOSE"));
     ovl_publish(1);
 }
 
@@ -319,13 +319,13 @@ static void hint_tick(void)
     if (want && !s_hint_shown) {
         const uint32_t card = OVL_RGBA(18, 26, 40, 230), grey = OVL_RGBA(165, 178, 196, 255);
         const uint32_t white = OVL_RGBA(245, 247, 250, 255), key = OVL_RGBA(90, 104, 128, 255);
-        const char *label = "FOR CHEATS";
-        int w = 7 + ovl_text_width(1, "HOLD") + 4 + 11 + 4 + ovl_text_width(1, label) + 7;
+        const char *label = clx_tr("FOR CHEATS"), *hold = clx_tr("HOLD");
+        int w = 7 + ovl_text_width(1, hold) + 4 + 11 + 4 + ovl_text_width(1, label) + 7;
         int x = 12, y = OVL_H - 28, tx = x + 7;
         ovl_begin();
         round_rect(x, y, w, 15, 4, card);
-        ovl_text(tx, y + 4, 1, grey, "HOLD");
-        tx += ovl_text_width(1, "HOLD") + 4;
+        ovl_text(tx, y + 4, 1, grey, hold);
+        tx += ovl_text_width(1, hold) + 4;
         disc(tx + 5, y + 7, 5, key);
         ovl_text(tx + 5 - ovl_text_width(1, "-") / 2, y + 4, 1, white, "-");
         tx += 11 + 4;

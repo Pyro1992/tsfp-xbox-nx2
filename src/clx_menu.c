@@ -21,7 +21,7 @@
 #endif
 
 #if defined(NFSU2_VULKAN)
-extern volatile int nv2a_vk_fxaa, nv2a_vk_aniso, nv2a_vk_dbg;
+extern volatile int nv2a_vk_fxaa, nv2a_vk_aniso, nv2a_vk_dbg, nv2a_vk_dynres, nv2a_vk_hz120;
 #endif
 extern volatile int xbox_widescreen;                 /* kernel_xbox.c */
 extern volatile float xbox_wide_ratio;
@@ -70,6 +70,8 @@ static const Item k_items[] = {
     { "SCALE DOCKED", &g_clx.scale_docked, 6, { 200, 250, 300, 350, 400, 450 }, { 0 }, GL_RESTART },
     { "OUTPUT HANDHELD", &g_clx.out_handheld, 2, { 720, 1080 }, { "720P", "1080P" }, 0 },
     { "OUTPUT DOCKED", &g_clx.out_docked, 3, { 1080, 1440, 2160 }, { "1080P", "1440P", "4K" }, 0 },
+    { "DYNAMIC RESOLUTION", &g_clx.dynres, 2, { 0, 1 }, { "OFF", "ON" }, 0 },
+    { "REFRESH RATE", &g_clx.refresh, 2, { 60, 120 }, { "60 HZ", "120 HZ + VRR" }, 0 },
 #elif defined(__SWITCH__)
     { "SCALE HANDHELD", &g_clx.scale_handheld, 5, { 100, 125, 150, 175, 200 }, { 0 }, GL_RESTART },
     { "SCALE DOCKED", &g_clx.scale_docked, 6, { 100, 150, 200, 225, 250, 300 }, { 0 }, GL_RESTART },
@@ -163,6 +165,10 @@ static void apply(const Item *it)
 #if defined(__SWITCH2__)
     else if (it->val == &g_clx.out_handheld || it->val == &g_clx.out_docked)
         clx_scale_apply();
+    else if (it->val == &g_clx.dynres)
+        nv2a_vk_dynres = g_clx.dynres;
+    else if (it->val == &g_clx.refresh)
+        nv2a_vk_hz120 = g_clx.refresh == 120;
 #endif
 #if defined(NFSU2_VULKAN)
     else if (it->val == &g_clx.aniso)
@@ -251,23 +257,23 @@ static void value_text(const Item *it, char *val, int len)
                  it->val == &g_clx.aim_speed || it->val == &g_clx.gyro_sens ? "%" : "");
         for (k = 0; k < it->n; k++)
             if (it->v[k] == *it->val && it->name[k])
-                snprintf(val, (size_t)len, "%s", it->name[k]);
+                snprintf(val, (size_t)len, "%s", clx_tr(it->name[k]));
         break;
     case PAD:
         p = pad_name();
-        snprintf(val, (size_t)len, "%.18s", p ? p : "NONE");
+        snprintf(val, (size_t)len, "%.18s", p ? p : clx_tr("NONE"));
         break;
     case REMAP_PAD:
         if (!pad_name())
-            snprintf(val, (size_t)len, "NO PAD");
+            snprintf(val, (size_t)len, "%s", clx_tr("NO PAD"));
         break;
     case RESET:
         if (s_done)
-            snprintf(val, (size_t)len, "DONE");
+            snprintf(val, (size_t)len, "%s", clx_tr("DONE"));
         break;
     case EXIT:
         if (s_armed)
-            snprintf(val, (size_t)len, "PRESS A AGAIN");
+            snprintf(val, (size_t)len, "%s", clx_tr("PRESS A AGAIN"));
         break;
     }
 }
@@ -287,15 +293,15 @@ static void paint(void)
     ovl_rect(x0, y0, w, 2, gold);
 #if CLX_PC_INPUT
     if (s_wiz) {
-        const char *t = s_wiz == REMAP_PAD ? "REMAP CONTROLLER" : "REMAP KEYBOARD";
+        const char *t = clx_tr(s_wiz == REMAP_PAD ? "REMAP CONTROLLER" : "REMAP KEYBOARD");
         const char *c = k_ctl[s_wiz_i][1];
         snprintf(shown, sizeof shown, "%d / %d", s_wiz_i + 1, wiz_count());
         ovl_text(x0 + (w - ovl_text_width(3, t)) / 2, y0 + 10, 3, gold, t);
-        ovl_text(x0 + (w - ovl_text_width(2, "PRESS THE INPUT FOR")) / 2, y0 + 90, 2, white,
-                 "PRESS THE INPUT FOR");
+        ovl_text(x0 + (w - ovl_text_width(2, clx_tr("PRESS THE INPUT FOR"))) / 2, y0 + 90, 2, white,
+                 clx_tr("PRESS THE INPUT FOR"));
         ovl_text(x0 + (w - ovl_text_width(3, c)) / 2, y0 + 130, 3, gold, c);
         ovl_text(x0 + (w - ovl_text_width(2, shown)) / 2, y0 + 180, 2, grey, shown);
-        t = s_wiz == REMAP_PAD ? "BACK: CANCEL (SAVED SO FAR STAYS)" : "ESC: CANCEL (SAVED SO FAR STAYS)";
+        t = clx_tr(s_wiz == REMAP_PAD ? "BACK: CANCEL (SAVED SO FAR STAYS)" : "ESC: CANCEL (SAVED SO FAR STAYS)");
         ovl_text(x0 + 16, y0 + h - 20, 1, grey, t);
         ovl_publish(1);
         return;
@@ -305,7 +311,7 @@ static void paint(void)
         s_top = s_sel;
     if (s_sel >= s_top + rows)
         s_top = s_sel - rows + 1;
-    ovl_text(x0 + (w - ovl_text_width(3, "SETTINGS")) / 2, y0 + 10, 3, gold, "SETTINGS");
+    ovl_text(x0 + (w - ovl_text_width(3, clx_tr("SETTINGS"))) / 2, y0 + 10, 3, gold, clx_tr("SETTINGS"));
     if (s_top > 0)
         ovl_text(x0 + w - 28, y0 + 22, 2, grey, "^");
     if (s_top + rows < NITEMS)
@@ -316,18 +322,18 @@ static void paint(void)
         uint32_t c = i == s_sel ? gold : white;
         if (i == s_sel)
             ovl_rect(x0 + 6, y - 4, w - 12, lh, OVL_RGBA(60, 64, 96, 255));
-        ovl_text(x0 + 16, y, sc, c, it->label);
+        ovl_text(x0 + 16, y, sc, c, clx_tr(it->label));
         value_text(it, val, sizeof val);
         snprintf(shown, sizeof shown, i == s_sel && (it->kind == VALUE || it->kind == PAD)
                  ? "< %s%s >" : "%s%s", val, it->kind == VALUE && restart_needed(it) ? "*" : "");
         ovl_text(x0 + w - 40 - ovl_text_width(sc, shown), y, sc, c, shown);
     }
-    ovl_text(x0 + 16, y0 + h - 34, 1, grey, "UP/DOWN CHOOSE   LEFT/RIGHT/A CHANGE   B CLOSE AND SAVE");
+    ovl_text(x0 + 16, y0 + h - 34, 1, grey, clx_tr("UP/DOWN CHOOSE   LEFT/RIGHT/A CHANGE   B CLOSE AND SAVE"));
     if ((k_items[s_sel].kind == PAD || k_items[s_sel].kind == REMAP_PAD) && !pad_name())
-        ovl_text(x0 + 16, y0 + h - 20, 1, gold, "PLUG IN OR PAIR A PAD");
+        ovl_text(x0 + 16, y0 + h - 20, 1, gold, clx_tr("PLUG IN OR PAIR A PAD"));
     else
         ovl_text(x0 + 16, y0 + h - 20, 1, s_restart_note ? gold : grey,
-                 "* TAKES EFFECT AFTER A RESTART");
+                 clx_tr("* TAKES EFFECT AFTER A RESTART"));
     ovl_publish(1);
 }
 

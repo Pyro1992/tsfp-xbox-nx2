@@ -270,12 +270,18 @@ static void lat_poll(void)
  * gaps between early submits count too). Two queries per frame slot. */
 static VkQueryPool s_tsq;
 static double s_ts_ns;               /* ns per timestamp tick */
+/* Switch 2 options (clx_menu.c, switch_nx.c): dynamic resolution, and
+ * 120 Hz + VRR presentation. Plain ints elsewhere, never set. */
+volatile int nv2a_vk_dynres, nv2a_vk_hz120;
+static volatile uint64_t s_gpu_frame_ns;   /* the last frame's GPU span, for dynres */
+static volatile unsigned s_disp_hz;          /* Switch 2: display refresh (VI2), 0 unknown */
+static volatile int s_disp_vrr;              /* ... and whether VRR is active */
 static uint8_t s_ts_began[VK_FRAMES], s_ts_done[VK_FRAMES];
 
 static int ts_ready(void)
 {
     static int tried;
-    if (!tried && fs_want_gpu()) {
+    if (!tried && (fs_want_gpu() || nv2a_vk_dynres)) {
         VkPhysicalDeviceProperties pp;
         VkQueryPoolCreateInfo qi = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
         tried = 1;
@@ -303,8 +309,11 @@ static void frame_begin(void)
         if (s_ts_done[s_fi]) {
             uint64_t ts[2];
             if (vkGetQueryPoolResults(s_dev, s_tsq, 2 * s_fi, 2, sizeof ts, ts, sizeof ts[0],
-                                      VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && ts[1] > ts[0])
-                fs_add(FS_GPU, (uint64_t)((double)(ts[1] - ts[0]) * s_ts_ns));
+                                      VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && ts[1] > ts[0]) {
+                uint64_t ns = (uint64_t)((double)(ts[1] - ts[0]) * s_ts_ns);
+                fs_add(FS_GPU, ns);
+                s_gpu_frame_ns = ns;
+            }
             s_ts_done[s_fi] = 0;
         }
         if (s_lat_slot == (int)s_fi) {
@@ -3029,6 +3038,30 @@ static void pace_flip(void)
         want = 1;
     else
         want = s_pace_interval ? s_pace_interval : 1;
+#if defined(__SWITCH2__)
+    {
+        /* 120 Hz + VRR (menu): libounce's frame rates instead of a swap
+         * interval, which would withdraw the 120 Hz request. 0 at 120 Hz
+         * presents at every refresh, so a late frame waits 8.3 ms for the
+         * next one instead of 16.7 (and VRR, where active, not at all). */
+        static int hz_was = -1;
+        int hz = nv2a_vk_hz120 != 0;
+        if (hz != hz_was) {
+            hz_was = hz;
+            s_pace_interval = 0;               /* apply the mode again */
+        }
+        if (hz) {
+            if (want == s_pace_interval)
+                return;
+            if (R_SUCCEEDED(nwindowSetFrameRates(nwindowGetDefault(), want == 2 ? 30 : 0,
+                                                 60 / want, true))) {
+                LOGE("120 Hz + VRR requested (%s)\n", want == 2 ? "30 fps" : "every refresh");
+                s_pace_interval = want;
+            }
+            return;
+        }
+    }
+#endif
     if (want == s_pace_interval)
         return;
     if (R_SUCCEEDED(nwindowSetSwapInterval(nwindowGetDefault(), want))) {
@@ -5280,9 +5313,22 @@ static void osd_rects(VkClearRect *r, uint32_t *n, uint32_t max, const char *str
             OSD_RECT(x + dw / 2 - u, top - dh / 2 - u, 2 * u, 2 * u);
             continue;
         }
-        if (*c < '0' || *c > '9')
+        if (*c == 'Z') {                     /* top and bottom bars, a stepped diagonal */
+            int k, steps = dh / u - 2;
+            x = x0 + i++ * (dw + 2 * u);
+            OSD_RECT(x, top - u, dw, u);
+            OSD_RECT(x, top - dh, dw, u);
+            for (k = 0; k < steps; k++)      /* from top right to bottom left */
+                OSD_RECT(x + (dw - u) * (steps - 1 - k) / (steps > 1 ? steps - 1 : 1),
+                         top - 2 * u - k * u, u, u);
             continue;
-        m = seg[*c - '0'];
+        }
+        if (*c == 'H')
+            m = 0x76;                        /* b c e f g */
+        else if (*c >= '0' && *c <= '9')
+            m = seg[*c - '0'];
+        else
+            continue;
         x = x0 + i++ * (dw + 2 * u);
         if (m & 0x01) OSD_RECT(x, top - u, dw, u);                  /* a */
         if (m & 0x02) OSD_RECT(x + dw - u, top - dh / 2, u, dh / 2); /* b */
@@ -5332,7 +5378,7 @@ static int glyphs_in(const char *s)
 {
     int n = 0;
     for (; *s; s++)
-        n += (*s >= '0' && *s <= '9') || *s == 'x' || *s == ' ';
+        n += (*s >= '0' && *s <= '9') || *s == 'x' || *s == ' ' || *s == 'H' || *s == 'Z';
     return n;
 }
 
@@ -5349,9 +5395,9 @@ static void osd_fps(VkExtent2D ext)
     static uint64_t t0;
     static const char *tag;
     static int res_on = -1;
-    VkClearRect back[3], fg[64], tg[96], rg[160];
-    uint32_t nb = 0, nf = 0, nt = 0, nr = 0;
-    char res[32];
+    VkClearRect back[4], fg[64], tg[96], rg[160], hg[64];
+    uint32_t nb = 0, nf = 0, nt = 0, nr = 0, nh = 0;
+    char res[32], hzs[8];
     uint64_t now = hz_now();
     int H = (int)ext.height, u, ut;
     char buf[12];
@@ -5391,6 +5437,14 @@ static void osd_fps(VkExtent2D ext)
             osd_rects(rg, &nr, 160, res, 3 * u, H - row, ut, H);
             row += 10 * ut;
         }
+        /* The display's refresh rate (Switch 2, from VI2): green while VRR
+         * is active, white otherwise. */
+        if (res_on && s_disp_hz) {
+            snprintf(hzs, sizeof hzs, "%uHZ", s_disp_hz);
+            osd_back(&back[nb++], glyphs_in(hzs), 3 * u, H - row, ut, H);
+            osd_rects(hg, &nh, 64, hzs, 3 * u, H - row, ut, H);
+            row += 10 * ut;
+        }
         if (tag) {
             osd_back(&back[nb++], digits_in(tag), 3 * u, H - row, ut, H);
             osd_rects(tg, &nt, 96, tag, 3 * u, H - row, ut, H);
@@ -5399,6 +5453,10 @@ static void osd_fps(VkExtent2D ext)
     osd_clear(back, nb, 0, 0, 0);
     osd_clear(fg, nf, 1, 1, 0);
     osd_clear(rg, nr, 0.4f, 0.9f, 1.0f);
+    if (s_disp_vrr)
+        osd_clear(hg, nh, 0.3f, 1.0f, 0.3f);
+    else
+        osd_clear(hg, nh, 0.95f, 0.95f, 0.95f);
     osd_clear(tg, nt, 0.6f, 0.6f, 0.6f);
 }
 
@@ -5947,6 +6005,108 @@ static void ovl_composite(VkSurf *s)
     s_drew_any = 1;
 }
 
+#if defined(__SWITCH2__)
+/* What the display runs at, from VI2 (logged when it changes). */
+static void display_report(void)
+{
+    static u32 last_hz;
+    static int last_vrr = -1;
+    Vi2Display *d = NULL;
+    u32 hz = 0;
+    bool vrr = false;
+    if (s_headless || R_FAILED(nwindowGetVi2Display(nwindowGetDefault(), &d)) || !d)
+        return;
+    vi2QueryDisplayRefreshRate(d, &hz, &vrr);
+    s_disp_hz = hz;
+    s_disp_vrr = vrr;
+    if (hz != last_hz || (int)vrr != last_vrr) {
+        last_hz = hz;
+        last_vrr = vrr;
+        fprintf(stderr, "  [VK] display %u Hz, VRR %s\n", hz, vrr ? "active" : "off");
+    }
+}
+#endif
+
+/* Dynamic resolution (Switch 2 option, off by default): the render scale
+ * follows the GPU time. Down 25 points when the frame's GPU time runs over
+ * 92% of the budget, up 25 when the next step is predicted (pixels grow
+ * with the square of the scale) to stay under 70%; between the option's
+ * scale and two thirds of it -- down only while frames are actually late
+ * (time between flips over 104% of the budget) --, at least 1.5 s after a
+ * step down and 3 s after
+ * a step up, since every change rescales the surfaces. A step down within
+ * 6 s of a step up doubles the wait after the next step up (up to 30 s);
+ * a step up that holds for 20 s resets it. */
+static int dynres_pct(int opt)
+{
+    static int cur, last_opt, hold, up_hold = 180, since_up = 1 << 20;
+    static double ema, fema;
+    static uint64_t last_t;
+    uint64_t ns = s_gpu_frame_ns, now = hz_now();
+    double budget, next;
+    int lo;
+
+    if (!nv2a_vk_dynres || opt < 50) {
+        cur = 0;
+        return opt;
+    }
+    if (opt != last_opt || !cur) {
+        last_opt = opt;
+        cur = opt;
+        ema = 0;
+        hold = 60;
+    }
+    s_gpu_frame_ns = 0;
+    /* The time between flips: the frame rate the title actually gets. The
+     * GPU span alone is not enough: it counts the gaps between a frame's
+     * early submits, so it reads the whole 16.7 ms whenever the title is at
+     * 60 fps with the GPU half idle (first console run: steps down to 150%
+     * at a steady 60 fps). */
+    if (last_t && now > last_t) {
+        double f = (double)(now - last_t) / 1e6;
+        if (f < 250.0)                         /* not across a load or a pause */
+            fema = fema > 0 ? fema * 0.9 + f * 0.1 : f;
+    }
+    last_t = now;
+    if (since_up < (1 << 20))
+        since_up++;
+    if (since_up == 1200 && up_hold > 180)
+        up_hold = 180;                         /* the last step up held 20 s */
+    if (ns) {
+        double g = (double)ns / 1e6;
+        ema = ema > 0 ? ema * 0.9 + g * 0.1 : g;
+    }
+    if (hold > 0 || !(ema > 0)) {
+        if (hold > 0)
+            hold--;
+        return cur;
+    }
+    budget = 16.667 * (s_pace_interval > 1 ? s_pace_interval : 1);
+    lo = (opt * 2 / 3 + 24) / 25 * 25;
+    if (lo < 100)
+        lo = 100;
+    if (ema > budget * 0.92 && fema > budget * 1.04 && cur > lo) {
+        cur = cur - 25 < lo ? lo : cur - 25;
+        hold = 90;
+        /* Down again soon after a step up: that scene does not fit the
+         * higher scale. Wait twice as long before the next try (30 s at
+         * most), so the scale does not swing every few seconds. */
+        if (since_up < 360 && up_hold < 1800)
+            up_hold = up_hold * 2 > 1800 ? 1800 : up_hold * 2;
+        fprintf(stderr, "  [VK] dynamic resolution: %d%% (GPU %.1f ms, frame %.1f ms)\n",
+                cur, ema, fema);
+    } else if (cur < opt) {
+        next = cur + 25 > opt ? opt : cur + 25;
+        if (ema * (next / cur) * (next / cur) < budget * 0.70) {
+            cur = (int)next;
+            hold = up_hold;
+            since_up = 0;
+            fprintf(stderr, "  [VK] dynamic resolution: %d%% (GPU %.1f ms)\n", cur, ema);
+        }
+    }
+    return cur;
+}
+
 static void vk_flip(void)
 {
     static int dump_every = -1;
@@ -6107,7 +6267,12 @@ static void vk_flip(void)
     s_rt = NULL;
     s_rt_depth = NULL;
     {
-        int pct = nv2a_vk_scale_pct;
+        int pct = dynres_pct(nv2a_vk_scale_pct);
+#if defined(__SWITCH2__)
+        static unsigned rep_n;
+        if (rep_n++ % 120 == 0)                /* refresh rate / VRR, on change */
+            display_report();
+#endif
         double k = pct < 50 ? 0.0 : pct > (int)(VK_MAX_SCALE * 100) ? VK_MAX_SCALE : pct / 100.0;
         int sq = s_square_env && xbox_video_widescreen() && nv2a_vk_square;
         float wide = xbox_wide_ratio;

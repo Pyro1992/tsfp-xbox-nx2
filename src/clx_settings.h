@@ -24,6 +24,8 @@ typedef struct {
     volatile int scale_docked;   /* render scale, % (Switch docked) */
     volatile int out_handheld;   /* Switch 2: output height handheld (720, 1080) */
     volatile int out_docked;     /* Switch 2: output height docked (1080, 1440, 2160) */
+    volatile int dynres;         /* Switch 2: dynamic resolution (0 off, 1 on) */
+    volatile int refresh;        /* Switch 2: 60, or 120 (120 Hz + VRR where allowed) */
     volatile int aniso;          /* 1..16 (Vulkan) */
     volatile int fxaa;           /* (Vulkan) */
     volatile int glyphs;         /* button icons: 0 Xbox, 1 Switch, 2 PlayStation */
@@ -52,6 +54,10 @@ const char *clx_aspect_name(int aspect);
 float clx_aspect_ratio(int aspect);
 /* The language setting's name ("english", "french", ...; RECOMP_LANGUAGE). */
 const char *clx_language_name(int language);
+/* The port's own menus in the game's language: the German text for an
+ * English menu string when the language setting is German (applies at once,
+ * not at the next start), else the string itself. UTF-8 (Ä Ö Ü). */
+const char *clx_tr(const char *en);
 /* PC: bind "key_<control>" or "pad_<control>" (sdl_keys.h names) and keep
  * it for the next save; reset: default keys and pad buttons, none saved. */
 int clx_bind(const char *name, const char *value);

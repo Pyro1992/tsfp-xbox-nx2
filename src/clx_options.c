@@ -13,6 +13,8 @@
  *   scale_docked=225           render scale % (Switch docked)
  *   output_handheld=1080       Switch 2: output height handheld, 720 | 1080
  *   output_docked=2160         Switch 2: output height docked, 1080 | 1440 | 2160 (4K)
+ *   dynamic_res=0              Switch 2: render scale follows the GPU time (0 | 1)
+ *   refresh=60                 Switch 2: 60, or 120 (120 Hz + VRR where the screen allows)
  *   aniso=16                   anisotropic filtering 1/2/4/8/16 (Vulkan)
  *   fxaa=1                     FXAA on the presented frame (Vulkan)
  *   button_glyphs=switch|xbox|ps   button icons (default switch on the Switch, xbox on a PC)
@@ -118,6 +120,88 @@ const char *clx_language_name(int language)
     return k_languages[language >= 1 && language <= 6 ? language : 1];
 }
 
+/* German text of the port's menus (clx_menu.c, clx_cheats.c). Items not
+ * listed (FXAA, CHEATS, SWITCH, XBOX, values like 16:9) read the same. */
+static const char *const k_de[][2] = {
+    { "SETTINGS", "EINSTELLUNGEN" },
+    { "ASPECT", "SEITENVERHÄLTNIS" },
+    { "FRAME RATE", "BILDRATE" },
+    { "CAMERA", "KAMERA" },
+    { "CLASSIC", "KLASSISCH" },
+    { "FREE", "FREI" },
+    { "INVERT CAMERA UP/DOWN", "KAMERA VERTIKAL UMKEHREN" },
+    { "AIM SPEED", "ZIELGESCHWINDIGKEIT" },
+    { "GYRO AIM", "GYRO-ZIELEN" },
+    { "GYRO SENSITIVITY", "GYRO-EMPFINDLICHKEIT" },
+    { "GYRO FLIP LEFT/RIGHT", "GYRO HORIZONTAL UMKEHREN" },
+    { "GYRO FLIP UP/DOWN", "GYRO VERTIKAL UMKEHREN" },
+    { "SUBTITLE BOX", "UNTERTITEL-BOX" },
+    { "WIDE", "BREIT" },
+    { "VIGNETTE", "VIGNETTE" },
+    { "DISTANT GRASS WIND", "GRASWIND IN DER FERNE" },
+    { "LANGUAGE", "SPRACHE" },
+    { "ENGLISH", "ENGLISCH" },
+    { "FRENCH", "FRANZÖSISCH" },
+    { "GERMAN", "DEUTSCH" },
+    { "SPANISH", "SPANISCH" },
+    { "ITALIAN", "ITALIENISCH" },
+    { "JAPANESE", "JAPANISCH" },
+    { "FPS COUNTER", "FPS-ANZEIGE" },
+    { "BUTTON ICONS", "TASTENSYMBOLE" },
+    { "VOLUME", "LAUTSTÄRKE" },
+    { "SCALE HANDHELD", "SKALIERUNG HANDHELD" },
+    { "SCALE DOCKED", "SKALIERUNG TV-MODUS" },
+    { "OUTPUT HANDHELD", "AUSGABE HANDHELD" },
+    { "OUTPUT DOCKED", "AUSGABE TV-MODUS" },
+    { "DYNAMIC RESOLUTION", "DYNAMISCHE AUFLÖSUNG" },
+    { "REFRESH RATE", "BILDWIEDERHOLRATE" },
+    { "RENDER SCALE", "RENDER-SKALIERUNG" },
+    { "ANISOTROPIC FILTER", "ANISOTROPER FILTER" },
+    { "SHADOW DEBUG", "SCHATTEN-DEBUG" },
+    { "NO SHADOW FILL", "OHNE SCHATTENFÜLLUNG" },
+    { "NO SHADOW VOLUMES", "OHNE SCHATTENVOLUMEN" },
+    { "NO FOG", "OHNE NEBEL" },
+    { "TRACE FRAME", "FRAME AUFZEICHNEN" },
+    { "REMAP CONTROLLER", "CONTROLLER BELEGEN" },
+    { "REMAP KEYBOARD", "TASTATUR BELEGEN" },
+    { "RESET CONTROLS", "STEUERUNG ZURÜCKSETZEN" },
+    { "EXIT GAME", "SPIEL BEENDEN" },
+    { "ON", "AN" },
+    { "OFF", "AUS" },
+    { "NONE", "KEINER" },
+    { "NO PAD", "KEIN CONTROLLER" },
+    { "DONE", "FERTIG" },
+    { "PRESS A AGAIN", "NOCHMAL A DRÜCKEN" },
+    { "UP/DOWN CHOOSE   LEFT/RIGHT/A CHANGE   B CLOSE AND SAVE", "OBEN/UNTEN WÄHLEN   LINKS/RECHTS/A ÄNDERN   B SCHLIESSEN UND SPEICHERN" },
+    { "PLUG IN OR PAIR A PAD", "CONTROLLER ANSCHLIESSEN ODER KOPPELN" },
+    { "* TAKES EFFECT AFTER A RESTART", "* WIRKT NACH EINEM NEUSTART" },
+    { "PRESS THE INPUT FOR", "DRÜCKE DIE EINGABE FÜR" },
+    { "BACK: CANCEL (SAVED SO FAR STAYS)", "ZURÜCK: ABBRECHEN (BISHERIGES BLEIBT)" },
+    { "ESC: CANCEL (SAVED SO FAR STAYS)", "ESC: ABBRECHEN (BISHERIGES BLEIBT)" },
+    { "UNLOCK EVERYTHING", "ALLES FREISCHALTEN" },
+    { "PROBE: SNAPSHOT", "PROBE: SCHNAPPSCHUSS" },
+    { "PROBE: COMPARE", "PROBE: VERGLEICHEN" },
+    { "NOT READY", "NICHT BEREIT" },
+    { "NO ENTITIES", "KEINE OBJEKTE" },
+    { "TAKEN", "AUFGENOMMEN" },
+    { "SNAPSHOT FIRST", "ERST SCHNAPPSCHUSS" },
+    { "UP/DOWN CHOOSE   A APPLY   B CLOSE", "OBEN/UNTEN WÄHLEN   A ANWENDEN   B SCHLIESSEN" },
+    { "HOLD", "HALTEN" },
+    { "FOR CHEATS", "FÜR CHEATS" },
+};
+
+const char *clx_tr(const char *en)
+{
+    size_t i;
+    if (!en || g_clx.language != 3)            /* XC_LANGUAGE 3: German */
+        return en;
+    for (i = 0; i < sizeof k_de / sizeof k_de[0]; i++)
+        if (!strcmp(k_de[i][0], en))
+            return k_de[i][1];
+    return en;
+}
+
+
 static int aspect_parse(const char *v)
 {
     return !strcmp(v, "21:9") ? 2 : !strcmp(v, "16:9") ? 1 : 0;
@@ -148,7 +232,7 @@ void clx_options_load(void)
             if ((nl = strpbrk(v, "\r\n")))
                 *nl = 0;
             if (!strcmp(line, "aspect")) g_clx.aspect = aspect_parse(v);
-            else if (!strcmp(line, "fps")) g_clx.fps60 = atoi(v) == 60;
+            else if (!strcmp(line, "fps")) g_clx.fps60 = atoi(v) >= 60;   /* 120 (a test build's) reads as 60 */
             else if (!strcmp(line, "camera")) g_clx.cam_free = !strcmp(v, "free");
             else if (!strcmp(line, "camera_invert_y") || !strcmp(line, "camera_invert"))
                 g_clx.cam_invert = on(v);
@@ -163,6 +247,8 @@ void clx_options_load(void)
             else if (!strcmp(line, "scale_docked")) g_clx.scale_docked = atoi(v);
             else if (!strcmp(line, "output_handheld")) g_clx.out_handheld = atoi(v);
             else if (!strcmp(line, "output_docked")) g_clx.out_docked = atoi(v);
+            else if (!strcmp(line, "dynamic_res")) g_clx.dynres = atoi(v) != 0;
+            else if (!strcmp(line, "refresh")) g_clx.refresh = atoi(v);
             else if (!strcmp(line, "aniso")) g_clx.aniso = atoi(v);
             else if (!strcmp(line, "fxaa")) g_clx.fxaa = atoi(v) != 0;
             else if (!strcmp(line, "button_glyphs"))
@@ -191,7 +277,7 @@ void clx_options_load(void)
     }
     /* The environment (clx_env.txt) wins, as before the menu existed. */
     if ((e = getenv("CLX_ASPECT"))) g_clx.aspect = aspect_parse(e);
-    if ((e = getenv("CLX_FPS"))) g_clx.fps60 = atoi(e) == 60;
+    if ((e = getenv("CLX_FPS"))) g_clx.fps60 = atoi(e) >= 60;
     if ((e = getenv("CLX_CAM_FREE"))) g_clx.cam_free = *e == '1';
     if ((e = getenv("CLX_CAM_INVERT_Y"))) g_clx.cam_invert = *e == '1';
     if ((e = getenv("CLX_AIM_SPEED"))) g_clx.aim_speed = atoi(e);
@@ -218,6 +304,8 @@ void clx_options_load(void)
     if (g_clx.out_handheld != 720 && g_clx.out_handheld != 1080) g_clx.out_handheld = 1080;
     if (g_clx.out_docked != 1080 && g_clx.out_docked != 1440 && g_clx.out_docked != 2160)
         g_clx.out_docked = 2160;
+    if (g_clx.refresh != 120)
+        g_clx.refresh = 60;
 #else
     if (g_clx.scale_docked < 50 || g_clx.scale_docked > 400) g_clx.scale_docked = 225;
     if (g_clx.scale_handheld < 50 || g_clx.scale_handheld > 400) g_clx.scale_handheld = 150;
@@ -243,7 +331,7 @@ static const char *const k_keys[] = {
     "aspect", "fps", "camera", "camera_invert_y", "camera_invert", "aim_speed", "gyro_aim", "gyro_sens",
     "gyro_invert_x", "gyro_invert_y",
     "bubble", "fps_counter",
-    "volume", "scale_handheld", "scale_docked", "output_handheld", "output_docked", "aniso", "fxaa", "button_glyphs",
+    "volume", "scale_handheld", "scale_docked", "output_handheld", "output_docked", "dynamic_res", "refresh", "aniso", "fxaa", "button_glyphs",
     "vignette", "grass_wind", "language",
 };
 
@@ -293,7 +381,8 @@ int clx_options_save(void)
             g_clx.glyphs == 0 ? "xbox" : g_clx.glyphs == 2 ? "ps" : "switch",
             g_clx.vignette ? 1 : 0, g_clx.grass_wind ? 1 : 0, clx_language_name(g_clx.language));
 #if defined(__SWITCH2__)
-    fprintf(out, "output_handheld=%d\noutput_docked=%d\n", g_clx.out_handheld, g_clx.out_docked);
+    fprintf(out, "output_handheld=%d\noutput_docked=%d\ndynamic_res=%d\nrefresh=%d\n",
+            g_clx.out_handheld, g_clx.out_docked, g_clx.dynres ? 1 : 0, g_clx.refresh);
 #endif
 #if CLX_PC_INPUT
     {

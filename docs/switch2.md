@@ -27,9 +27,11 @@ aperture is folded in software (`RECOMP_FOLD_TILED`), exactly as on Switch 1.
 |---|---|---|
 | `output_handheld` | `720`, `1080` | `1080` |
 | `output_docked` | `1080`, `1440`, `2160` | `2160` (4K) |
-| `scale_handheld` | 150-300 (%) | `225` (1440x1080 for 4:3) |
+| `scale_handheld` | 150-300 (%) | `225` (1920x1080 at 16:9 with square pixels, native for the panel; 1440x1080 at 4:3) |
 | `scale_docked` | 200-450 (%) | `300`; `450` = native 2160 lines |
 | `fps_counter` | `0`, `1` | `1` |
+| `dynamic_res` | `0`, `1` (menu: DYNAMIC RESOLUTION) | `0` |
+| `refresh` | `60`, `120` (menu: REFRESH RATE, "120 HZ + VRR") | `60` |
 
 A new install gets `switch/clx_options_switch2.txt`. `RECOMP_VK_WINDOW=WxH`
 in `clx_env.txt` fixes the output size and turns the option off. If the
@@ -182,3 +184,102 @@ hardware.
    remaining drop (31-49 fps) is GPU-bound: frame time = GPU time (20-32 ms
    at 205-400 draws), the game thread waits on the fence, CPU per frame
    stays under the budget. Next lever: the handheld render scale.
+10. **Dynamic resolution and 120 Hz + VRR (menu options, both off by
+    default).** Handheld drops in 9 were all GPU-bound at 225% (native
+    1920x1080 at 16:9).
+    - `dynamic_res=1` (`nv2a_vk.c`, `dynres_pct`): the render scale follows
+      the GPU time per frame (timestamps, now also taken when only dynres
+      wants them). Down 25 points when the smoothed GPU time passes 92% of
+      the frame budget (16.7 ms, 33.3 at a 30 fps swap interval), up 25 when
+      the next step is predicted under 75%; limits: the option's scale and
+      two thirds of it (225% -> 150%, i.e. 720p at 16:9); at least 1.5 s
+      after a step down and 3 s after a step up, since each change rescales
+      every surface. Log: `[VK] dynamic resolution: <pct>% (GPU <ms> ms)`;
+      the OSD's resolution line shows the current render size.
+    - `refresh=120`: the pacing (`pace_flip`) uses libounce's
+      `nwindowSetFrameRates(win, 0, 60, true)` instead of
+      `nwindowSetSwapInterval`, which withdraws a 120 Hz request. 0 at
+      120 Hz presents at every refresh, so a late frame waits for the next
+      8.3 ms refresh instead of 16.7 ms; VRR is declared too. OunceVK takes
+      the interval from `nwindowGetPresentInterval`. The game logic stays at
+      the title's 60 (or 30) fps: no interpolation. `[VK] display <hz> Hz,
+      VRR active|off` is logged when VI2 reports a change.
+    - From the two ports the user pointed at: SW2PS2 offers 60/120 Hz/VRR;
+      OunceWakerHD has dynamic resolution (off by default) and renders with
+      deko3d from a shader cache built ahead of time, which this port cannot
+      do as is (its shaders come from the title's NV2A programs at run time).
+11. **First test of 10 (handheld, 225%, 120 Hz + VRR, dynres switched on in
+    the menu).** `[VK] display 120 Hz, VRR active` 0.5 s after start: the
+    request through `nwindowSetFrameRates` works with OunceVK. Dynamic
+    resolution works (OSD shows e.g. 17xx x 9xx at 60 fps) but swung between
+    175% and 225% every ~3 s (steps up predicted fine, then the scene got
+    heavier). Changes:
+    - `dynres_pct`: step up only when predicted under 70% of the budget
+      (was 75%); a step down within 6 s of a step up doubles the wait after
+      the next step up (3 s -> 6 -> 12 -> 24, at most 30 s); a step up that
+      holds for 20 s resets it to 3 s.
+    - OSD: a third line under the resolution with the display's refresh rate
+      from VI2 (`vi2QueryDisplayRefreshRate`, read every 120 frames): green
+      while VRR is active, white otherwise. `RECOMP_OSD_RES=0` hides it with
+      the resolution line.
+    - Reported, not yet understood: no music in an arcade practice round
+      (sound effects fine). The log shows `musicts.pak` opened, no file
+      errors except the usual `overlay.pak`, the audio output without gaps
+      or underruns and the APU at real time; README lists music as working
+      on Switch 1.
+    - The run before (`refresh=60`, dynres on) already logged `[VK] display
+      120 Hz, VRR active`: libounce allows VRR by default and the handheld
+      screen chose 120 Hz + VRR by itself. So `refresh=120` does not decide
+      whether the panel runs at 120 Hz + VRR; it decides the present
+      interval (every 120 Hz refresh instead of a fixed 1/60 s swap
+      interval), i.e. how soon a late frame can show.
+12. **Second dynres test (logs from the card, build 09:08, before 11's
+    damping).** Steps down to 175% and 150% while `[ft]` showed a steady
+    60 fps (59-66 s, 84-88 s, 138-141 s): the GPU time read exactly
+    16.7 ms there and did not fall after a step down. The measure is a span
+    (first command buffer start to last end of a frame) and counts the gaps
+    between the frame's early submits, so when the game thread is busy
+    (27 ms CPU per frame in those phases, spread over the frame) it reads
+    the whole frame interval with the GPU partly idle. Fix: `dynres_pct`
+    steps down only while frames are actually late, i.e. the smoothed time
+    between flips is over 104% of the budget, and the GPU time is high; the
+    log line now has both (`GPU <ms> ms, frame <ms> ms`). Known limit: in
+    such phases the span also keeps it from stepping back up until the
+    scene gets lighter.
+    - OSD: the refresh line reads `120HZ` (new seven-segment `H`, and a `Z`
+      from two bars and a stepped diagonal, since a seven-segment Z looks
+      like a 2).
+13. **Homebrew menu author.** `CMakeLists.txt`: the Switch 2 NRO's NACP
+    author is `Pyro1992` (Switch 1 keeps `tsfpx`; an explicit
+    `-DNFSU2_SWITCH_AUTHOR=...` still wins).
+14. **Title and German menus.**
+    - `CMakeLists.txt`: the Switch 2 NRO's title is the game's own,
+      `TimeSplitters: Future Perfect` (was `... (Xbox recomp), Switch 2`;
+      an explicit `-DNFSU2_SWITCH_APP_NAME=...` still wins).
+    - The port's settings menu (`clx_menu.c`) and cheat menu
+      (`clx_cheats.c`) follow the language setting: German when
+      `language=german`, at once (the game's own text still changes at the
+      next start). `clx_tr()` in `clx_options.c` holds the table; strings it
+      does not list (FXAA, CHEATS, SWITCH, values like 16:9 or 120 HZ + VRR)
+      read the same. Not translated: the PC-only key names of the remap
+      wizard.
+    - `overlay.c`: the 5x7 menu font gets Ä, Ö, Ü (UTF-8, upper and lower
+      case), and `ovl_text_width` counts characters instead of bytes.
+      Affects every build, not only Switch 2; only the Switch 2 build was
+      compiled for this change.
+15. **120 fps: tried and removed.**
+    - Found first: FRAME RATE 30/60 does nothing in this port. `fps60` only
+      sets the Android performance-hint budget (`main.c`); the 2 -> 1 flip
+      interval rewrite in `recomp_manual.c` reads `CLX_FPS_CAP`, which
+      nothing sets (a Conker leftover). TSFP flips on every vblank by
+      itself, so it runs up to 60 fps either way (the first console log had
+      `fps 30` and showed 60 fps).
+    - Tried: a menu value FRAME RATE "120 (EXPERIMENTAL)" that ran the
+      emulated vblank at 119.88 Hz (`RECOMP_VBLANK_HZ=120` in
+      `kernel_bridge.c`) with 120 Hz + VRR at every refresh. On the console
+      the whole game ran about twice as fast and the FPS counter still
+      showed 60: the title counts vblanks as game time, so a faster vblank
+      only speeds up the simulation. Real 120 fps would need the game logic
+      decoupled from the vblank (or interpolated frames), a project of its
+      own. All of it was taken out again; `fps=120` in a card's
+      `clx_options.txt` (from that test build) now reads as 60.

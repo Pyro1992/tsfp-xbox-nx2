@@ -1162,7 +1162,7 @@ static int s_scale_env;
 #ifdef NFSU2_VULKAN
 extern volatile int nv2a_vk_scale_pct, nv2a_vk_fxaa, nv2a_vk_aniso;
 #if defined(__SWITCH2__)
-extern volatile int nv2a_vk_out_h;
+extern volatile int nv2a_vk_out_h, nv2a_vk_dynres, nv2a_vk_hz120;
 #endif
 #endif
 
@@ -1175,6 +1175,12 @@ static void options_load(void)
 #ifdef NFSU2_VULKAN
     nv2a_vk_fxaa = g_clx.fxaa;
     nv2a_vk_aniso = g_clx.aniso;
+#if defined(__SWITCH2__)
+    nv2a_vk_dynres = g_clx.dynres;
+    nv2a_vk_hz120 = g_clx.refresh == 120;
+    printf("[options] Switch 2: dynamic resolution %s, refresh %d Hz%s\n",
+           g_clx.dynres ? "on" : "off", g_clx.refresh, g_clx.refresh == 120 ? " + VRR" : "");
+#endif
 #endif
     if (s_scale_env)
         printf("[options] render scale from RECOMP_GL_SCALE\n");
