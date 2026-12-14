@@ -1663,6 +1663,10 @@ static void nx_probe(void)
      * heap blocks for us (switch2_guest_mem.c). */
     (void)h;
     s_nx_mode = NX_KAIHEN;
+    fprintf(stderr, "  [NX2] syscall hints (not trusted under kaiHEN): CreateSharedMemory %d"
+                    " MapProcessMemory %d SetThreadActivity %d GetThreadContext3 %d\n",
+            envIsSyscallHinted(0x50), envIsSyscallHinted(0x74),
+            envIsSyscallHinted(0x32), envIsSyscallHinted(0x33));
     if (!s2mem_available())
         fprintf(stderr, "  [NX2] WARNING: no kaiHEN RO session (not started from"
                         " kaiHEN's hbloader?): guest memory cannot be mapped\n");
@@ -2464,7 +2468,10 @@ HANDLE CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, DWORD protect,
     pthread_mutex_lock(&s_nx_lock);
     nx_probe();
     pthread_mutex_unlock(&s_nx_lock);
-    if (s_nx_mode == NX_PHYSICAL) {
+    /* NX_KAIHEN as NX_PHYSICAL: svcCreateSharedMemory below is outside the
+     * host game's syscall policy on Switch 2 and ended the process at once
+     * (first hardware start, the log's last line was the RO session). */
+    if (s_nx_mode == NX_PHYSICAL || s_nx_mode == NX_KAIHEN) {
         /* No object to share: the first view gets fresh memory, and later
          * views -- which would need to alias it -- fail (MapViewOfFileEx). */
         o = obj_alloc(K_FILEMAP);
@@ -2522,7 +2529,9 @@ LPVOID MapViewOfFileEx(HANDLE mapping, DWORD access, DWORD offHigh, DWORD offLow
              * on our own process maps the first view's pages again. */
             static int said;
             Result rc = (Result)-1;
-            if (at && o->nx_view0 && envIsSyscallHinted(0x74))
+            /* Not under kaiHEN: svcMapProcessMemory is outside the game's
+             * policy, and its hints are not reliable there (all set). */
+            if (at && o->nx_view0 && s_nx_mode != NX_KAIHEN && envIsSyscallHinted(0x74))
                 rc = svcMapProcessMemory((void *)at, envGetOwnProcessHandle(),
                                          (u64)o->nx_view0, len);
             if (R_SUCCEEDED(rc)) {

@@ -1,7 +1,9 @@
 # Switch 2 build (kaiHEN, libounce, OunceVK)
 
-Status: **built from source only, not yet run on a Switch 2.** Every item
-below is "untested" until a hardware log confirms it.
+Status (2026-12-14): **boots and plays on a Switch 2 in handheld** (kaiHEN,
+title takeover): 1920x1080 swapchain, render scale 225%, 55-60 fps, 94 s
+session, quit from the port menu. Docked output (1440p/4K), dock/undock
+switching and a clean exit are not confirmed yet.
 
 ## What changes against the Switch 1 build
 
@@ -54,7 +56,27 @@ SWITCH2=1 NFSU2_GAME_SRC=/home/kevin/TSFP switch/build.sh
 Output: `switch_sd/switch/tsfpx/tsfpx-switch2.nro`. Start it through
 kaiHEN with R held on a game (title takeover).
 
-## First hardware test: what to look for in `clx_log.txt`
+## First hardware test: what to look for in `clx_log_vk.txt`
+
+The Switch 2 build is a Vulkan build, so its log is
+`sdmc:/switch/tsfpx/clx_log_vk.txt` (the run before: `clx_log_vk.prev.txt`),
+not `clx_log.txt`. If a start ends with no last lines in it (an SVC outside
+kaiHEN's policy ends the process without the exception handler, and the
+in-memory part of the log with it), set `NFSU2_LOG_SYNC=1` in `clx_env.txt`:
+every line then goes to the card at once, at ~25 ms a line (frame hitches).
+
+If there is no log at all, `sdmc:/tsfpx_boot.txt` (card root) shows how far
+the start got, one line per step:
+
+| Last line | The start ended in |
+|---|---|
+| (no file) | libounce/kaiHEN start-up before any constructor, or the NRO was not started at all |
+| `ctor101 ...` | another static constructor (glslang, libstdc++) |
+| `main: switch_boot` | `socketInitializeDefault` |
+| `socketInitializeDefault rc=...` | `nxlinkStdio` |
+| `nxlinkStdio rc=...` | opening the log (`log_open`) |
+| `log_open FAILED ...` | the log could not be opened; the rc lines above say why |
+| `log_open ok ...` / `load_env done` | after that: see `clx_log_vk.txt` |
 
 1. `[NX2] kaiHEN ldr:ro session found` and `[NX] reserved 4096 MB at ...`.
 2. No `[NX2] RO image ... failed` lines. A failure here is the memory
@@ -97,3 +119,46 @@ Result: `SWITCH2=1 NFSU2_GAME_SRC=/home/kevin/TSFP switch/build.sh` links and
 stages `switch_sd/switch/tsfpx/tsfpx-switch2.nro` (45,775,752 bytes) with
 `clx_options.txt` from `switch/clx_options_switch2.txt`. Still untested on
 hardware.
+4. **First start on hardware: crash right away, no log.** Nothing in the
+   logs to go on, so `src/switch_nx.c` got start-up diagnostics for Switch 2
+   (all `#if defined(__SWITCH2__)`, the Switch 1 build is unchanged):
+   breadcrumbs in `sdmc:/tsfpx_boot.txt` (see the table under "First hardware
+   test"), from a `constructor(101)` on; the per-line synchronous log by
+   default (an SVC outside kaiHEN's policy ends the process without the
+   exception handler, which used to lose the last 0.5 s of the in-memory
+   log). For all builds, `log_open` now creates `sdmc:/switch` and
+   `sdmc:/switch/tsfpx` if missing. Also found: the doc named the log
+   `clx_log.txt`; the Vulkan builds write `clx_log_vk.txt`.
+5. **Cause of the crash at start (first hardware log).** `clx_log_vk.txt`
+   ended at `[NX2] kaiHEN ldr:ro session found ... (0x0)`, 39 ms in.
+   `xbox_MemoryLayoutInit` calls `CreateFileMappingA` first; that probes the
+   mode (the line above) and then handled only `NX_PHYSICAL` without a
+   shared-memory object, so `NX_KAIHEN` fell through to
+   `svcCreateSharedMemory`, an SVC outside the host game's policy: the kernel
+   ends the process, no exception handler, no further log line. Fixed in
+   `xboxrecomp/src/platform/win32_compat.c`:
+   - `CreateFileMappingA`: `NX_KAIHEN` takes the `NX_PHYSICAL` path (no
+     object; the first view is committed through `nx_commit`, i.e. kaiHEN RO).
+   - `MapViewOfFileEx`: no `svcMapProcessMemory` alias under `NX_KAIHEN`; a
+     second view (RAM mirror) fails and the layout carries on without it,
+     as the plan above says.
+   - `nx_probe` logs the loader's hints for 0x50/0x74/0x32/0x33.
+6. **Syscall hints are not reliable under kaiHEN.** The same log shows the
+   1 kHz profiler started, so `envIsSyscallHinted(0x32)` and `(0x33)` were
+   both true, although the game's policy is not known to grant them. On
+   Switch 2 the profiler is now off unless `RECOMP_NX_PROFILE_S2=1`
+   (`src/switch_nx.c`, `prof_start`). Open: `switch_exit_now` still pauses
+   threads with `svcSetThreadActivity` (0x32) before `__appExit`; if 0x32 is
+   not granted, quitting ends the process there (error screen at exit at
+   worst).
+7. **Second hardware start: runs.** Log (handheld): `[NX] reserved 4096 MB`,
+   guest RAM mapped through kaiHEN RO, `second view of a mapping refused`
+   and `Mirror 1..28: FAILED` / `tiled aperture ... failed` as expected
+   without aliasing (as on Switch 1), `[VK] Switch 2 GPU (NVK model 0x808),
+   Vulkan 1.4.0`, `[VK] Switch 2 window 1920x1080`, swapchain 1920x1080,
+   `[perf] 54.7 fps` / `[ft] 60 fps`, then `[quit] exit from the menu`.
+   Loader hints on this console: CreateSharedMemory 0, MapProcessMemory 0,
+   SetThreadActivity 1, GetThreadContext3 1. Frame hitches of 50-70 ms came
+   from the synchronous log of fix 4 (~25 ms per line on the card), so
+   `NFSU2_LOG_SYNC` is back to off by default on Switch 2; the boot
+   breadcrumbs (`sdmc:/tsfpx_boot.txt`) stay (start-up only).

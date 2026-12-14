@@ -50,6 +50,36 @@ void print_guest_state(void);
 static int s_nxlink = -1;
 static u64 s_t0;
 
+#if defined(__SWITCH2__)
+/* Switch 2 boot breadcrumbs: one line per start-up step in
+ * sdmc:/tsfpx_boot.txt (the card's root, which always exists), each written
+ * and closed at once, so a crash before the log opens still shows how far
+ * the start got. The first is from a constructor that runs after libounce
+ * mounted the card and before every other static constructor (glslang's). */
+static void boot_mark(const char *step, int rc)
+{
+    char line[96];
+    int fd = open("sdmc:/tsfpx_boot.txt", O_WRONLY | O_CREAT | O_APPEND, 0644);
+    int n;
+    if (fd < 0)
+        return;
+    n = snprintf(line, sizeof line, "%s rc=0x%X\n", step, (unsigned)rc);
+    if (n > 0)
+        write(fd, line, (size_t)n);
+    fsync(fd);
+    close(fd);
+}
+
+__attribute__((constructor(101))) static void boot_mark_first(void)
+{
+    remove("sdmc:/tsfpx_boot.txt");
+    boot_mark("ctor101 (libounce init done, card mounted)", 0);
+}
+#define BOOT_MARK(s, rc) boot_mark(s, rc)
+#else
+#define BOOT_MARK(s, rc) ((void)0)
+#endif
+
 static double since_boot(void)
 {
     return (double)armTicksToNs(armGetSystemTick() - s_t0) / 1e9;
@@ -396,6 +426,9 @@ static void *log_flusher(void *arg)
 static int log_open(void)
 {
     s_log_buf = (char *)malloc(LOG_CAP);
+    /* A card with only the NRO copied somewhere else has no folder yet. */
+    mkdir("sdmc:/switch", 0777);
+    mkdir(NFSU2_SWITCH_DIR, 0777);
     /* Keep the last run's log: the next boot used to truncate the one with
      * the crash in it (FAT: rename does not replace). */
     remove(NFSU2_SWITCH_DIR "/clx_log" CLX_RUN_TAG ".prev.txt");
@@ -963,10 +996,15 @@ static void prof_start(void)
         return;
 #if defined(__SWITCH2__)
     /* svcSetThreadActivity / svcGetThreadContext3 may be outside the host
-     * game's syscall policy, and such an SVC ends the process. */
-    if (!envIsSyscallHinted(0x32) || !envIsSyscallHinted(0x33)) {
-        fprintf(stderr, "[prof] Switch 2: thread-context syscalls not granted, profiler off\n");
-        return;
+     * game's syscall policy, and such an SVC ends the process. The loader's
+     * hints do not tell: on the first hardware start both read as granted.
+     * Off unless RECOMP_NX_PROFILE_S2=1 asks to try it anyway. */
+    {
+        const char *s2 = getenv("RECOMP_NX_PROFILE_S2");
+        if (!(s2 && *s2 == '1')) {
+            fprintf(stderr, "[prof] Switch 2: profiler off (RECOMP_NX_PROFILE_S2=1 tries it)\n");
+            return;
+        }
     }
 #endif
     s_prof_all = *e == '2';
@@ -1429,12 +1467,24 @@ static void exit_after_thread(void *arg)
 
 void switch_boot(void)
 {
+    Result src;
+    int logged = 0;
+
+    BOOT_MARK("main: switch_boot", 0);
     s_t0 = armGetSystemTick();
     atexit(switch_exit_now);
-    socketInitializeDefault();
+    src = socketInitializeDefault();
+    BOOT_MARK("socketInitializeDefault", src);
+    (void)src;
     s_nxlink = nxlinkStdio();
-    if (s_nxlink < 0 && !log_open())
-        fprintf(stderr, "[switch] log device unavailable\n");
+    BOOT_MARK("nxlinkStdio", s_nxlink);
+    if (s_nxlink < 0) {
+        logged = log_open();
+        if (!logged)
+            fprintf(stderr, "[switch] log device unavailable\n");
+    }
+    BOOT_MARK(logged ? "log_open ok: " NFSU2_SWITCH_DIR "/clx_log" CLX_RUN_TAG ".txt"
+                     : "log_open FAILED (or nxlink)", logged);
 #ifdef CLX_VERSION
     /* The NACP version (git: 0.<commit count>.<sha>), also under the FPS OSD. */
     printf("[switch] clx " CLX_VERSION ", built " __DATE__ " " __TIME__ "\n");
@@ -1442,6 +1492,13 @@ void switch_boot(void)
 #endif
     load_env();
     s_log_sync = getenv("NFSU2_LOG_SYNC") && strcmp(getenv("NFSU2_LOG_SYNC"), "1") == 0;
+#if defined(__SWITCH2__)
+    /* An SVC outside kaiHEN's policy ends the process without the exception
+     * handler, and the last half second of the in-memory log with it:
+     * NFSU2_LOG_SYNC=1 then keeps every line (it costs ~25 ms a line on the
+     * card, so frame hitches while it is on). */
+    BOOT_MARK("load_env done", s_log_sync);
+#endif
     {
         const char *a = getenv("NFSU2_NO_LOG"), *b = getenv("NFSU2_LOG");
         if ((a && *a == '1') || (b && *b == '0')) {
