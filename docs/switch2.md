@@ -162,3 +162,23 @@ hardware.
    from the synchronous log of fix 4 (~25 ms per line on the card), so
    `NFSU2_LOG_SYNC` is back to off by default on Switch 2; the boot
    breadcrumbs (`sdmc:/tsfpx_boot.txt`) stay (start-up only).
+8. **Frame drops in handheld (275 s session, 1080p output, 225%, fps 60).**
+   That run still had the synchronous log of fix 4 (build 08:42) and
+   `RECOMP_QUIET=0` (a `[NV2A] DMA_PUT` line every ~33 ms): 437 `[hitch]`
+   lines. From `[ft]`: GPU 14-20 ms per frame in races (budget 16.7 ms), 31 ms
+   on one 25-draw screen; game thread up to 20-26 ms in busy scenes; Vulkan
+   recording only 1-6 ms (so a deko3d/drako3d renderer would not help).
+   Change: `xbox_nx_spread_thread` (`win32_compat.c`) cut the process core
+   mask to Switch 1's three cores (`& 0x7`), so the game thread shared core 2
+   with the renderer. On Switch 2 it now logs `[NX2] process core mask` and
+   spreads over every core but 1 (executor) and 2 (renderer) when at least
+   two others are left; otherwise as before. Settings advice: handheld scale
+   200% or 175% (GPU), `RECOMP_QUIET=1`, `fps 30` for a steady frame rate.
+9. **Result of 8 (150 s session, same settings: 225%, fps 60,
+   `RECOMP_QUIET=0`).** `[NX2] process core mask 0x3F`: the Switch 2 gives
+   the application six cores; spread threads now on 0x39 (0, 3, 4, 5),
+   executor core 1, renderer core 2. `[hitch]` lines 437 -> 4 (three on
+   loading), 109 of 149 one-second intervals at 60 fps, movies smooth. Every
+   remaining drop (31-49 fps) is GPU-bound: frame time = GPU time (20-32 ms
+   at 205-400 draws), the game thread waits on the fence, CPU per frame
+   stays under the budget. Next lever: the handheld render scale.

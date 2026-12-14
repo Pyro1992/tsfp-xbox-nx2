@@ -1008,7 +1008,24 @@ void xbox_nx_spread_thread(void)
 
     if (!mask)
         return;
+#if defined(__SWITCH2__)
+    {
+        /* Switch 2: an application may get more than Switch 1's three
+         * cores. Spread over all of them but the executor's (1) and the
+         * renderer's (2), so the game thread no longer shares core 2 with
+         * the renderer. With three cores or fewer: as on Switch 1. */
+        static int said;
+        if (!said++)
+            fprintf(stderr, "  [NX2] process core mask 0x%llX\n", (unsigned long long)mask);
+        mask &= 0xFFu;
+        if (nx_pin_on() && __builtin_popcountll(mask & ~6ull) >= 2)
+            mask &= ~6ull;
+        else
+            mask &= 0x7u;
+    }
+#else
     mask &= 0x7u;
+#endif
     if (nx_pin_on() && (mask & 5u) == 5u)
         mask &= ~2ull;                   /* core 1 is the executor's */
     if (xbox_guest_core() >= 0 && (mask & ~(1u << xbox_guest_core())))
@@ -1020,7 +1037,7 @@ void xbox_nx_spread_thread(void)
         fprintf(stderr, "  [NX] threads spread over core mask 0x%llX\n",
                 (unsigned long long)mask);
     k %= __builtin_popcountll(mask);
-    for (core = 0; core < 3; core++)
+    for (core = 0; core < 8; core++)
         if (((mask >> core) & 1u) && k-- == 0)
             break;
     if (nx_pin_on() && mask == 5u)
